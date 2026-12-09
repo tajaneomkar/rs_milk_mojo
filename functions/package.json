@@ -1,0 +1,17 @@
+{
+  "name": "dairy-ledger-functions",
+  "description": "Cloud Functions for Dairy Ledger billing, carry-forward, payments, and staff invitations.",
+  "scripts": {
+    "test": "node --test billing_core.test.js",
+    "serve": "firebase emulators:start --only functions,firestore,auth,storage",
+    "deploy": "firebase deploy --only functions"
+  },
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.1.1"
+  }
+}

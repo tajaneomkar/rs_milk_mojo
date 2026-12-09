@@ -1,0 +1,27 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isFarmMember(farmId) {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/farms/$(farmId)/members/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/farms/$(farmId)/members/$(request.auth.uid)).data.active == true;
+    }
+
+    function isFarmOwner(farmId) {
+      return isFarmMember(farmId)
+        && firestore.get(/databases/(default)/documents/farms/$(farmId)/members/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    match /farms/{farmId}/logo/{fileName} {
+      allow read: if isFarmMember(farmId);
+      allow write: if isFarmOwner(farmId)
+        && request.resource.size < 5 * 1024 * 1024;
+    }
+
+    match /farms/{farmId}/receipts/{fileName} {
+      allow read: if isFarmMember(farmId);
+      allow write: if isFarmMember(farmId)
+        && request.resource.size < 10 * 1024 * 1024;
+    }
+  }
+}

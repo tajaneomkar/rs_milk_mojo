@@ -1,30 +1,49 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:rs_milk_mojo/injection/service_locator.dart';
 import 'package:rs_milk_mojo/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets(
+      'App switches to Marathi and opens Send Bill on WhatsApp preview sheet',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await configureDependencies(forceLocalForTest: true);
+    await tester.binding.setSurfaceSize(const Size(412, 915));
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(const DairyLedgerApp());
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    // Switch language to Marathi on Auth screen
+    await tester.tap(find.text('मराठी'));
+    await tester.pumpAndSettle();
+    expect(find.text('डेमो फार्म पहा'), findsWidgets);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    // Switch back to English and enter Demo Farm
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Explore Demo Farm'));
+    await tester.pumpAndSettle();
+
+    // Navigate to Billing and open Send Bill on WhatsApp for a finalized invoice
+    await tester.tap(find.text('Billing'));
+    await tester.pumpAndSettle();
+
+    // Switch to Previous Month so finalized invoices appear
+    await tester.tap(find.text('Previous Month'));
+    await tester.pumpAndSettle();
+
+    final waButtons = find.text('Send Bill on WhatsApp');
+    expect(waButtons, findsWidgets);
+    await tester.tap(waButtons.first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Live Amount Payable:'), findsOneWidget);
+    expect(find.text('Open WhatsApp'), findsOneWidget);
+    expect(find.text('Share / Download PDF'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.binding.setSurfaceSize(null);
   });
 }

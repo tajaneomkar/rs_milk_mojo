@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(farmId) {
+      return /databases/$(database)/documents/farms/$(farmId)/members/$(request.auth.uid);
+    }
+
+    function isFarmMember(farmId) {
+      return isSignedIn()
+        && exists(memberPath(farmId))
+        && get(memberPath(farmId)).data.active == true;
+    }
+
+    function isFarmOwner(farmId) {
+      return isFarmMember(farmId)
+        && get(memberPath(farmId)).data.role == 'owner';
+    }
+
+    // CollectionGroup lookup for listing user's farms
+    match /{path=**}/members/{memberUid} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /farms/{farmId} {
+      allow read: if isFarmMember(farmId);
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isFarmOwner(farmId);
+      allow delete: if false;
+
+      match /members/{memberUid} {
+        allow read: if isFarmMember(farmId);
+        // Owner can add/update/remove members; creator can initialize own owner doc on farm creation
+        allow create: if isFarmOwner(farmId) || (
+          isSignedIn()
+          && memberUid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.role == 'owner'
+          && getAfter(/databases/$(database)/documents/farms/$(farmId)).data.ownerUid == request.auth.uid
+        );
+        allow update, delete: if isFarmOwner(farmId);
+      }
+
+      match /invites/{inviteId} {
+        allow read: if isFarmMember(farmId);
+        allow write: if isFarmOwner(farmId);
+      }
+
+      // Operational collections readable & writable by active farm members (staff + owner)
+      match /customers/{customerId} {
+        allow read: if isFarmMember(farmId);
+        allow create, update: if isFarmMember(farmId)
+          && request.resource.data.farmId == farmId;
+        allow delete: if isFarmOwner(farmId);
+      }
+
+      match /cows/{cowId} {
+        allow read, write: if isFarmMember(farmId);
+      }
+
+      match /productions/{entryId} {
+        allow read, write: if isFarmMember(farmId);
+      }
+
+      match /herd_events/{eventId} {
+        allow read, write: if isFarmMember(farmId);
+      }
+
+      match /deliveries/{deliveryId} {
+        allow read: if isFarmMember(farmId);
+        // Prevent modifying deliveries already locked by a finalized invoice from client
+        allow create: if isFarmMember(farmId)
+          && request.resource.data.farmId == farmId
+          && request.resource.data.billedInvoiceId == null;
+        allow update: if isFarmMember(farmId)
+          && resource.data.billedInvoiceId == null
+          && request.resource.data.billedInvoiceId == null;
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow read, create, update: if isFarmMember(farmId);
+        allow delete: if isFarmOwner(farmId);
+      }
+
+      // Sensitive billing, payment & audit records: readable by farm members,
+      // created/mutated ONLY by Owner or trusted Cloud Functions Admin SDK.
+      match /adjustments/{adjId} {
+        allow read: if isFarmMember(farmId);
+        allow create, update: if isFarmOwner(farmId);
+        allow delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow read: if isFarmMember(farmId);
+        allow write: if false; // Mutated exclusively via Cloud Functions
+      }
+
+      match /payments/{paymentId} {
+        allow read: if isFarmMember(farmId);
+        allow write: if false; // Mutated exclusively via Cloud Functions
+      }
+
+      match /payment_allocations/{allocId} {
+        allow read: if isFarmMember(farmId);
+        allow write: if false; // Mutated exclusively via Cloud Functions
+      }
+
+      match /audit_events/{eventId} {
+        allow read: if isFarmMember(farmId);
+        allow write: if false; // Append-only via Cloud Functions / trusted server
+      }
+    }
+  }
+}

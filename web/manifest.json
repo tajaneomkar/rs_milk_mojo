@@ -1,12 +1,12 @@
 {
-    "name": "rs_milk_mojo",
-    "short_name": "rs_milk_mojo",
+    "name": "Dairy Ledger",
+    "short_name": "Dairy Ledger",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#FAF8F3",
+    "theme_color": "#1B5E20",
+    "description": "Dairy farm herd production, daily deliveries, monthly billing, and WhatsApp statements.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
