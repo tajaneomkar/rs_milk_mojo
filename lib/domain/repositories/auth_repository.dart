@@ -1,24 +1,20 @@
-import '../models/user_account.dart';
+import '../models/app_user.dart';
 
 abstract class AuthRepository {
-  UserAccount? get currentUser;
-  Stream<UserAccount?> authStateChanges();
+  AppUser? get currentUser;
 
-  Future<UserAccount> signUp({
+  /// Completes once the stored session (if any) has been restored.
+  Future<AppUser?> restoreSession();
+
+  Future<AppUser> signIn({required String email, required String password});
+
+  Future<AppUser> signUp({
+    required String name,
     required String email,
     required String password,
-    required String displayName,
   });
 
-  Future<UserAccount> signIn({
-    required String email,
-    required String password,
-  });
+  Future<void> sendPasswordReset(String email);
 
-  Future<UserAccount> enterDemoAccount();
-
-  Future<void> sendEmailVerification();
-  Future<UserAccount?> reloadUser();
-  Future<void> sendPasswordResetEmail(String email);
   Future<void> signOut();
 }

@@ -1,118 +1,167 @@
 rules_version = '2';
+
+// RS Milk Mojo security rules.
+//
+// Every farmer owns exactly one farm whose id IS their Firebase Auth uid:
+//   farms/{uid}/...
+// so a farmer can only ever read or write their own data. Ravi cannot see
+// Shankar's customers, bills, payments or expenses, and vice versa.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
+
+    function signedIn() {
       return request.auth != null;
     }
 
-    function memberPath(farmId) {
-      return /databases/$(database)/documents/farms/$(farmId)/members/$(request.auth.uid);
+    function isOwner(farmId) {
+      return signedIn() && request.auth.uid == farmId;
     }
 
-    function isFarmMember(farmId) {
-      return isSignedIn()
-        && exists(memberPath(farmId))
-        && get(memberPath(farmId)).data.active == true;
+    function data() {
+      return request.resource.data;
     }
 
-    function isFarmOwner(farmId) {
-      return isFarmMember(farmId)
-        && get(memberPath(farmId)).data.role == 'owner';
+    function isDateKey(v) {
+      return v is string
+        && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
-    // CollectionGroup lookup for listing user's farms
-    match /{path=**}/members/{memberUid} {
-      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+    function isMonthKey(v) {
+      return v is string && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
     }
 
+    function monthOf(dateKey) {
+      return dateKey.split('-')[0] + '-' + dateKey.split('-')[1];
+    }
+
+    // A yyyy-MM-dd date that is not in the future (14 h slack for time zones).
+    function notFuture(dateKey) {
+      let p = dateKey.split('-');
+      return timestamp.date(int(p[0]), int(p[1]), int(p[2]))
+        <= request.time + duration.value(14, 'h');
+    }
+
+    function isMoney(v, min) {
+      return v is int && v >= min && v <= 100000000;
+    }
+
+    function shortText(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function customerPath(farmId, customerId) {
+      return /databases/$(database)/documents/farms/$(farmId)/customers/$(customerId);
+    }
+
+    // ------------------------------------------------------------ farm
     match /farms/{farmId} {
-      allow read: if isFarmMember(farmId);
-      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isFarmOwner(farmId);
+      allow read: if isOwner(farmId);
+      allow create, update: if isOwner(farmId)
+        && data().ownerUid == farmId
+        && data().id == farmId
+        && shortText(data().farmerName, 80) && data().farmerName.size() > 0
+        && shortText(data().dairyName, 120) && data().dairyName.size() > 0
+        && shortText(data().phone, 15)
+        && data().ratePaise is int && data().ratePaise > 0 && data().ratePaise <= 100000
+        && data().shift in ['morning', 'evening', 'both']
+        && data().language in ['mr', 'hi', 'en'];
       allow delete: if false;
 
-      match /members/{memberUid} {
-        allow read: if isFarmMember(farmId);
-        // Owner can add/update/remove members; creator can initialize own owner doc on farm creation
-        allow create: if isFarmOwner(farmId) || (
-          isSignedIn()
-          && memberUid == request.auth.uid
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.role == 'owner'
-          && getAfter(/databases/$(database)/documents/farms/$(farmId)).data.ownerUid == request.auth.uid
-        );
-        allow update, delete: if isFarmOwner(farmId);
-      }
-
-      match /invites/{inviteId} {
-        allow read: if isFarmMember(farmId);
-        allow write: if isFarmOwner(farmId);
-      }
-
-      // Operational collections readable & writable by active farm members (staff + owner)
+      // ------------------------------------------------------ customers
       match /customers/{customerId} {
-        allow read: if isFarmMember(farmId);
-        allow create, update: if isFarmMember(farmId)
-          && request.resource.data.farmId == farmId;
-        allow delete: if isFarmOwner(farmId);
-      }
-
-      match /cows/{cowId} {
-        allow read, write: if isFarmMember(farmId);
-      }
-
-      match /productions/{entryId} {
-        allow read, write: if isFarmMember(farmId);
-      }
-
-      match /herd_events/{eventId} {
-        allow read, write: if isFarmMember(farmId);
-      }
-
-      match /deliveries/{deliveryId} {
-        allow read: if isFarmMember(farmId);
-        // Prevent modifying deliveries already locked by a finalized invoice from client
-        allow create: if isFarmMember(farmId)
-          && request.resource.data.farmId == farmId
-          && request.resource.data.billedInvoiceId == null;
-        allow update: if isFarmMember(farmId)
-          && resource.data.billedInvoiceId == null
-          && request.resource.data.billedInvoiceId == null;
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && data().id == customerId
+          && shortText(data().name, 120) && data().name.size() > 0
+          && shortText(data().phone, 15)
+          && data().quantityMl is int && data().quantityMl > 0 && data().quantityMl <= 50000
+          && data().ratePaise is int && data().ratePaise > 0 && data().ratePaise <= 100000
+          && data().shift in ['morning', 'evening', 'both']
+          && isDateKey(data().startDate) && notFuture(data().startDate)
+          && data().startMonth == monthOf(data().startDate)
+          && isMoney(data().openingBalancePaise, 0)
+          && data().active is bool;
+        // History is never deleted; customers are deactivated instead.
         allow delete: if false;
       }
 
-      match /expenses/{expenseId} {
-        allow read, create, update: if isFarmMember(farmId);
-        allow delete: if isFarmOwner(farmId);
-      }
-
-      // Sensitive billing, payment & audit records: readable by farm members,
-      // created/mutated ONLY by Owner or trusted Cloud Functions Admin SDK.
-      match /adjustments/{adjId} {
-        allow read: if isFarmMember(farmId);
-        allow create, update: if isFarmOwner(farmId);
+      // ----------------------------- milk: one document per date + shift
+      match /milkDays/{dayId} {
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && isDateKey(data().date) && notFuture(data().date)
+          && data().shift in ['morning', 'evening']
+          && dayId == data().date + '_' + data().shift
+          && data().month == monthOf(data().date)
+          && data().entries is map
+          && data().entries.size() <= 2000;
         allow delete: if false;
       }
 
-      match /invoices/{invoiceId} {
-        allow read: if isFarmMember(farmId);
-        allow write: if false; // Mutated exclusively via Cloud Functions
+      // ------------------------ per-month totals (derived, recalculated)
+      match /months/{month} {
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && isMonthKey(month)
+          && data().month == month
+          && data().keys().hasOnly(['month', 'milk', 'paid'])
+          && (!('milk' in data()) || data().milk is map)
+          && (!('paid' in data()) || data().paid is map);
+        allow delete: if false;
       }
 
+      // ------------------------------------------------------- payments
       match /payments/{paymentId} {
-        allow read: if isFarmMember(farmId);
-        allow write: if false; // Mutated exclusively via Cloud Functions
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && data().id == paymentId
+          && data().customerId is string
+          && exists(customerPath(farmId, data().customerId))
+          && isMoney(data().amountPaise, 1)
+          && isDateKey(data().date) && notFuture(data().date)
+          && data().dateMonth == monthOf(data().date)
+          && isMonthKey(data().billMonth)
+          // Never before the customer's milk start month.
+          && data().billMonth >= get(customerPath(farmId, data().customerId)).data.startMonth
+          && data().date >= get(customerPath(farmId, data().customerId)).data.startDate
+          && data().method in ['cash', 'upi', 'bank', 'other']
+          && shortText(data().note, 300);
+        // A wrong payment can be corrected or removed.
+        allow delete: if isOwner(farmId);
       }
 
-      match /payment_allocations/{allocId} {
-        allow read: if isFarmMember(farmId);
-        allow write: if false; // Mutated exclusively via Cloud Functions
+      // ----------------------------------------------------------- cows
+      match /cows/{cowId} {
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && data().id == cowId
+          && shortText(data().name, 80) && data().name.size() > 0
+          && data().active is bool
+          && (data().purchaseDate == null
+              || (isDateKey(data().purchaseDate) && notFuture(data().purchaseDate)))
+          && (data().purchasePaise == null || isMoney(data().purchasePaise, 0));
+        allow delete: if false;
       }
 
-      match /audit_events/{eventId} {
-        allow read: if isFarmMember(farmId);
-        allow write: if false; // Append-only via Cloud Functions / trusted server
+      // ------------------------------------------------------- expenses
+      match /expenses/{expenseId} {
+        allow read: if isOwner(farmId);
+        allow create, update: if isOwner(farmId)
+          && data().id == expenseId
+          && data().kind in ['dairy', 'household']
+          && data().category is string
+          && isMoney(data().amountPaise, 1)
+          && isDateKey(data().date) && notFuture(data().date)
+          && data().month == monthOf(data().date)
+          && (data().cowId == null || (data().kind == 'dairy' && data().cowId is string))
+          && shortText(data().note, 300);
+        allow delete: if isOwner(farmId);
       }
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

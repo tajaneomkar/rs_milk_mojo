@@ -1,525 +1,547 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:share_plus/share_plus.dart';
-import '../../../core/constants/app_colors.dart';
-import '../../../core/l10n/app_localizations.dart';
-import '../../../core/utils/dairy_math.dart';
+
+import '../../../core/l10n/l10n.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/utils/money.dart';
+import '../../../domain/billing/billing.dart';
 import '../../../domain/models/customer.dart';
 import '../../../domain/models/enums.dart';
-import '../../../domain/services/billing_engine.dart';
-import '../../../domain/services/pdf_export_service.dart';
-import '../../../state/app_cubit.dart';
-import '../../widgets/empty_state_view.dart';
-import '../../widgets/status_badge.dart';
-import '../billing/invoice_detail_screen.dart';
-import '../billing/whatsapp_bill_sheet.dart';
-import 'customer_form_dialog.dart';
+import '../../../domain/models/payment.dart';
+import '../../../state/farm_cubit.dart';
+import '../../widgets/async_button.dart';
+import '../../widgets/common.dart';
+import '../../widgets/feedback.dart';
+import '../../widgets/month_selector.dart';
+import '../bills/bill_detail_screen.dart';
+import '../bills/payment_sheet.dart';
+import 'customer_form_screen.dart';
 
-enum _PeriodMode { month, year, custom }
+enum _Section { milk, payments, bills }
 
 class CustomerDetailScreen extends StatefulWidget {
-  const CustomerDetailScreen({
-    super.key,
-    required this.customerId,
-    this.embedded = false,
-  });
+  const CustomerDetailScreen({super.key, required this.customerId});
 
   final String customerId;
-  final bool embedded;
 
   @override
   State<CustomerDetailScreen> createState() => _CustomerDetailScreenState();
 }
 
-class _CustomerDetailScreenState extends State<CustomerDetailScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  _PeriodMode _periodMode = _PeriodMode.year;
-  late int _selectedYear;
-  late int _selectedMonth;
-  late DateTime _customStart;
-  late DateTime _customEnd;
+class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
+  Month _month = Month.current();
+  _Section _section = _Section.milk;
+  bool _loading = false;
+  Object? _error;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
-    final now = DateTime.now();
-    _selectedYear = now.year;
-    _selectedMonth = now.month;
-    _customStart = DateTime(now.year, now.month - 11, 1);
-    _customEnd = now;
+    final c = context.read<FarmCubit>().customer(widget.customerId);
+    if (c != null && c.startMonth.isAfter(_month)) _month = c.startMonth;
+    _load();
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  ({DateTime start, DateTime end}) _effectiveRange() {
-    switch (_periodMode) {
-      case _PeriodMode.month:
-        final days = DairyMath.daysInMonth(_selectedYear, _selectedMonth);
-        return (
-          start: DateTime(_selectedYear, _selectedMonth, 1),
-          end: DateTime(_selectedYear, _selectedMonth, days, 23, 59, 59),
-        );
-      case _PeriodMode.year:
-        return (
-          start: DateTime(_selectedYear, 1, 1),
-          end: DateTime(_selectedYear, 12, 31, 23, 59, 59),
-        );
-      case _PeriodMode.custom:
-        return (
-          start: DateTime(_customStart.year, _customStart.month, _customStart.day),
-          end: DateTime(_customEnd.year, _customEnd.month, _customEnd.day, 23, 59, 59),
-        );
+  Future<void> _load() async {
+    final cubit = context.read<FarmCubit>();
+    final month = _month;
+    final needMilk = !cubit.isMilkMonthLoaded(month);
+    final needPay = cubit.payments(month) == null;
+    if (!needMilk && !needPay) {
+      setState(() => _error = null);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await Future.wait([
+        if (needMilk) cubit.loadMilkMonth(month),
+        if (needPay) cubit.loadPayments(month),
+      ]);
+    } catch (e) {
+      if (mounted && month == _month) setState(() => _error = e);
+    } finally {
+      if (mounted && month == _month) setState(() => _loading = false);
     }
   }
 
-  Future<void> _exportPdf(AppState state, Customer customer, int outstanding) async {
-    final range = _effectiveRange();
-    final bytes = await PdfExportService.generateCustomerStatementPdf(
-      farm: state.activeFarm!,
-      customer: customer,
-      startDate: range.start,
-      endDate: range.end,
-      deliveries: state.deliveries,
-      invoices: state.invoices,
-      payments: state.payments,
-      liveOutstandingPaise: outstanding,
-    );
-    await PdfExportService.shareOrDownloadPdf(
-      bytes,
-      filename: 'statement_${customer.name.replaceAll(' ', '_')}.pdf',
+  void _setMonth(Month m) {
+    setState(() => _month = m);
+    _load();
+  }
+
+  void _openBill(Month m) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) =>
+            BillDetailScreen(customerId: widget.customerId, month: m),
+      ),
     );
   }
 
-  Future<void> _exportCsv(AppState state, Customer customer) async {
-    final range = _effectiveRange();
-    final csv = PdfExportService.buildCustomerStatementCsv(
-      customer: customer,
-      startDate: range.start,
-      endDate: range.end,
-      deliveries: state.deliveries,
-      payments: state.payments,
-    );
-    final xfile = XFile.fromData(
-      utf8.encode(csv),
-      mimeType: 'text/csv',
-      name: 'statement_${customer.name.replaceAll(' ', '_')}.csv',
-    );
-    await Share.shareXFiles([xfile], text: '${customer.name} Statement CSV');
+  Future<void> _edit(Customer c) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => CustomerFormScreen(customer: c)));
   }
 
-  Future<void> _openWhatsAppMonthPicker(
-    BuildContext context,
-    AppState state,
-    Customer customer,
-  ) async {
-    final now = DateTime.now();
-    var yr = _selectedYear;
-    var mo = _selectedMonth;
+  Future<void> _toggleActive(Customer c) async {
+    final l = context.l10n;
+    final stopping = c.active;
+    final ok = await confirmAction(
+      context,
+      title: l.t(stopping ? 'cust_stop' : 'cust_restart'),
+      message: l.t(stopping ? 'cust_stop_confirm' : 'cust_restart_confirm'),
+      confirmLabel: l.t(stopping ? 'cust_stop' : 'cust_restart'),
+      destructive: stopping,
+    );
+    if (!ok || !mounted) return;
+    await context.read<FarmCubit>().setCustomerActive(c, !stopping);
+    if (mounted) {
+      showSuccess(
+        context,
+        context.tr(stopping ? 'cust_stopped_msg' : 'cust_restarted_msg'),
+      );
+    }
+  }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('Select Bill Month & Year'),
-          content: Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  value: mo,
-                  decoration: const InputDecoration(labelText: 'Month'),
-                  items: List.generate(
-                    12,
-                    (i) => DropdownMenuItem(
-                      value: i + 1,
-                      child: Text(
-                        DairyMath.formatShortMonthYear(yr, i + 1).split(' ').first,
-                      ),
-                    ),
-                  ),
-                  onChanged: (v) => setDlg(() => mo = v ?? mo),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  value: yr,
-                  decoration: const InputDecoration(labelText: 'Year'),
-                  items: [now.year - 2, now.year - 1, now.year, now.year + 1]
-                      .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
-                      .toList(),
-                  onChanged: (v) => setDlg(() => yr = v ?? yr),
-                ),
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return BlocBuilder<FarmCubit, FarmState>(
+      builder: (context, _) {
+        final cubit = context.read<FarmCubit>();
+        final c = cubit.customer(widget.customerId);
+        if (c == null) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: EmptyState(
+              icon: Icons.person_off_outlined,
+              title: l.t('cust_not_found'),
+            ),
+          );
+        }
+        final bill = cubit.bill(c, _month);
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                tooltip: l.t('edit'),
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => _edit(c),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+          body: SafeArea(
+            child: ListView(
+              padding: pagePadding(context, top: 4, bottom: 32),
+              children: [
+                PageBody(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _Header(customer: c),
+                      const SizedBox(height: 12),
+                      MonthSelector(
+                        month: _month,
+                        min: c.startMonth,
+                        onChanged: _setMonth,
+                      ),
+                      const SizedBox(height: 12),
+                      if (bill != null) _BillCard(bill: bill),
+                      const SizedBox(height: 12),
+                      _actions(c),
+                      const SizedBox(height: 16),
+                      SegmentedButton<_Section>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(
+                            value: _Section.milk,
+                            label: _segLabel(l.t('cust_tab_milk')),
+                          ),
+                          ButtonSegment(
+                            value: _Section.payments,
+                            label: _segLabel(l.t('cust_tab_payments')),
+                          ),
+                          ButtonSegment(
+                            value: _Section.bills,
+                            label: _segLabel(l.t('cust_tab_bills')),
+                          ),
+                        ],
+                        selected: {_section},
+                        onSelectionChanged: (s) =>
+                            setState(() => _section = s.first),
+                      ),
+                      const SizedBox(height: 12),
+                      _sectionBody(c),
+                      const SizedBox(height: 24),
+                      AsyncButton(
+                        label: l.t(c.active ? 'cust_stop' : 'cust_restart'),
+                        icon: c.active
+                            ? Icons.pause_circle_outline_rounded
+                            : Icons.play_circle_outline_rounded,
+                        style: AsyncButtonStyle.outlined,
+                        foregroundColor: c.active
+                            ? AppColors.error
+                            : AppColors.primaryDark,
+                        expand: true,
+                        onPressed: () => _toggleActive(c),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Preview Bill'),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _segLabel(String s) =>
+      Text(s, maxLines: 1, overflow: TextOverflow.ellipsis);
+
+  Widget _actions(Customer c) {
+    final l = context.l10n;
+    final pay = FilledButton.icon(
+      onPressed: () =>
+          showPaymentSheet(context, customer: c, billMonth: _month),
+      icon: const Icon(Icons.payments_outlined),
+      label: Text(l.t('cust_record_payment'), textAlign: TextAlign.center),
+    );
+    final share = OutlinedButton.icon(
+      onPressed: () => _openBill(_month),
+      icon: const Icon(Icons.receipt_long_outlined),
+      label: Text(l.t('cust_view_bill'), textAlign: TextAlign.center),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth < 420) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [pay, const SizedBox(height: 8), share],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: pay),
+            const SizedBox(width: 10),
+            Expanded(child: share),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _sectionBody(Customer c) {
+    final l = context.l10n;
+    if (_section != _Section.bills) {
+      if (_error != null) {
+        return ErrorView(
+          message: errorMessage(context, _error!),
+          onRetry: _load,
+        );
+      }
+      if (_loading) {
+        return const Padding(padding: EdgeInsets.all(24), child: LoadingView());
+      }
+    }
+    final cubit = context.read<FarmCubit>();
+    switch (_section) {
+      case _Section.milk:
+        final lines = Billing.linesFor(c.id, cubit.milkDays(_month));
+        if (lines.isEmpty) return _Empty(l.t('cust_no_milk_month'));
+        return Card(
+          child: Column(
+            children: [
+              for (var i = 0; i < lines.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                _MilkLineTile(line: lines[i]),
+              ],
+            ],
+          ),
+        );
+      case _Section.payments:
+        final pays = cubit.payments(_month) ?? const <Payment>[];
+        final mine = pays.where((p) => p.customerId == c.id).toList();
+        if (mine.isEmpty) return _Empty(l.t('cust_no_payments_month'));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Card(
+              child: Column(
+                children: [
+                  for (var i = 0; i < mine.length; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.payments_outlined,
+                        color: AppColors.success,
+                      ),
+                      title: Text(
+                        Money.format(mine[i].amountPaise),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        [
+                          l.dateKey(mine[i].dateKey),
+                          l.t(mine[i].method.l10nKey),
+                          if (mine[i].note.isNotEmpty) mine[i].note,
+                        ].join(' • '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.edit_outlined, size: 20),
+                      onTap: () => showPaymentSheet(
+                        context,
+                        customer: c,
+                        billMonth: Month.parse(mine[i].billMonth),
+                        existing: mine[i],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              l.t('cust_tap_to_correct'),
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        );
+      case _Section.bills:
+        final months = <Month>[];
+        for (
+          var m = Month.current();
+          !m.isBefore(c.startMonth);
+          m = m.previous
+        ) {
+          months.add(m);
+          if (months.length >= 60) break;
+        }
+        return Card(
+          child: Column(
+            children: [
+              for (var i = 0; i < months.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                _BillMonthTile(
+                  bill: cubit.bill(c, months[i]),
+                  month: months[i],
+                  onTap: () => _openBill(months[i]),
+                ),
+              ],
+            ],
+          ),
+        );
+    }
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.customer});
+
+  final Customer customer;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final c = customer;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InitialAvatar(name: c.name, size: 52, inactive: !c.active),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.name,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    l.t('cust_since', {'date': l.date(c.startDate)}),
+                    style: const TextStyle(color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      TagChip(
+                        label:
+                            '${Money.litres(c.quantityMl)} • ${l.t(c.shift.l10nKey)}',
+                        icon: Icons.water_drop_outlined,
+                        color: AppColors.primaryLight,
+                        textColor: AppColors.primaryDark,
+                      ),
+                      TagChip(
+                        label:
+                            '${Money.format(c.ratePaise)}${l.t('per_litre')}',
+                        icon: Icons.currency_rupee_rounded,
+                      ),
+                      if (!c.active)
+                        TagChip(
+                          label: l.t('cust_stopped'),
+                          icon: Icons.pause_circle_outline_rounded,
+                          color: AppColors.errorBg,
+                          textColor: AppColors.error,
+                        ),
+                    ],
+                  ),
+                  if (c.phone.isNotEmpty || c.address.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    if (c.phone.isNotEmpty)
+                      _IconLine(
+                        icon: Icons.phone_android_rounded,
+                        text: c.phone,
+                      ),
+                    if (c.address.isNotEmpty)
+                      _IconLine(icon: Icons.home_outlined, text: c.address),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
       ),
     );
-    if (confirmed != true || !context.mounted) return;
-
-    final pKey = DairyMath.periodKey(yr, mo);
-    final cubit = context.read<AppCubit>();
-    var inv = state.invoices.where(
-      (i) => i.customerId == customer.id && i.periodKey == pKey,
-    ).firstOrNull;
-
-    inv ??= cubit.buildDraftForCustomer(customer, yr, mo);
-
-    if (!context.mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => WhatsAppBillSheet(
-        customerId: customer.id,
-        invoice: inv!,
-      ),
-    );
   }
+}
+
+class _IconLine extends StatelessWidget {
+  const _IconLine({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: AppColors.textSecondary),
+        const SizedBox(width: 6),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
+      ],
+    ),
+  );
+}
+
+class _BillCard extends StatelessWidget {
+  const _BillCard({required this.bill});
+
+  final CustomerBill bill;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    return BlocBuilder<AppCubit, AppState>(
-      builder: (context, state) {
-        final customer = state.customers
-            .where((c) => c.id == widget.customerId)
-            .firstOrNull;
-        if (customer == null) {
-          return const Center(child: Text('Customer not found.'));
-        }
-
-        final now = DateTime.now();
-        final overview = BillingEngine.computeCustomerOverview(
-          customer: customer,
-          currentYear: now.year,
-          currentMonth: now.month,
-          deliveries: state.deliveries,
-          invoices: state.invoices,
-          adjustments: state.adjustments,
-          payments: state.payments,
-        );
-        final range = _effectiveRange();
-
-        final body = Column(
-          children: [
-            // Top KPI summary strip
-            Container(
-              width: double.infinity,
-              color: AppColors.surface,
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    customer.name,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleLarge
-                                        ?.copyWith(fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                if (customer.archived) ...[
-                                  const SizedBox(width: 8),
-                                  const Chip(label: Text('Archived')),
-                                ],
-                              ],
-                            ),
-                            Text(
-                              [
-                                if (customer.customerNumber.isNotEmpty)
-                                  '#${customer.customerNumber}',
-                                if (customer.route.isNotEmpty) customer.route,
-                                if (customer.phone.isNotEmpty) customer.phone,
-                              ].join(' • '),
-                              style: const TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        onSelected: (action) async {
-                          if (action == 'edit') {
-                            await showDialog(
-                              context: context,
-                              builder: (_) =>
-                                  CustomerFormDialog(existing: customer),
-                            );
-                          } else if (action == 'archive') {
-                            await context.read<AppCubit>().archiveCustomer(
-                                  customer.id,
-                                  !customer.archived,
-                                );
-                          } else if (action == 'pdf') {
-                            await _exportPdf(
-                              state,
-                              customer,
-                              overview.totalOutstandingPaise,
-                            );
-                          } else if (action == 'csv') {
-                            await _exportCsv(state, customer);
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(
-                            value: 'edit',
-                            child: Text('Edit Customer'),
-                          ),
-                          PopupMenuItem(
-                            value: 'archive',
-                            child: Text(customer.archived
-                                ? 'Restore Customer'
-                                : 'Archive Customer'),
-                          ),
-                          const PopupMenuItem(
-                            value: 'pdf',
-                            child: Text('Export Statement PDF'),
-                          ),
-                          const PopupMenuItem(
-                            value: 'csv',
-                            child: Text('Export Statement CSV'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      _KpiPill(
-                        label: 'This Month Usage',
-                        value:
-                            '${DairyMath.formatMlAsLitres(overview.currentMonthLitresMl)} (${DairyMath.formatPaise(overview.currentMonthChargesPaise)})',
-                        color: AppColors.primary,
-                      ),
-                      _KpiPill(
-                        label: 'Outstanding Balance',
-                        value: DairyMath.formatPaise(
-                            overview.totalOutstandingPaise),
-                        color: overview.totalOutstandingPaise > 0
-                            ? AppColors.overdue
-                            : AppColors.paid,
-                      ),
-                      _KpiPill(
-                        label: 'Last Payment',
-                        value: overview.lastPayment == null
-                            ? 'None yet'
-                            : '${DairyMath.formatPaise(overview.lastPayment!.amountPaise)} on ${DairyMath.formatDateDisplay(overview.lastPayment!.paymentDate)}',
-                        color: AppColors.secondary,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+    final l = context.l10n;
+    final b = bill;
+    return SectionCard(
+      title: l.monthYear(b.month),
+      trailing: StatusChip(status: b.status, dense: true),
+      child: Column(
+        children: [
+          InfoRow(label: l.t('cust_total_milk'), value: Money.litres(b.milkMl)),
+          InfoRow(
+            label: l.t('cust_milk_amount'),
+            value: Money.format(b.milkPaise),
+          ),
+          InfoRow(
+            label: l.t('cust_previous'),
+            value: Money.format(b.previousPaise),
+          ),
+          const Divider(),
+          InfoRow(
+            label: l.t('cust_payable'),
+            value: Money.format(b.payablePaise),
+            bold: true,
+          ),
+          InfoRow(
+            label: l.t('cust_paid'),
+            value: Money.format(b.paidPaise),
+            valueColor: b.paidPaise > 0 ? AppColors.success : null,
+          ),
+          const Divider(),
+          if (b.remainingPaise >= 0)
+            InfoRow(
+              label: l.t('cust_remaining'),
+              value: Money.format(b.remainingPaise),
+              bold: true,
+              big: true,
+              valueColor: b.remainingPaise > 0
+                  ? AppColors.error
+                  : AppColors.success,
+            )
+          else
+            InfoRow(
+              label: l.t('cust_advance_held'),
+              value: Money.format(b.advancePaise),
+              bold: true,
+              big: true,
+              valueColor: AppColors.success,
             ),
-            // Period selector bar
-            Container(
-              color: AppColors.surfaceVariant,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SegmentedButton<_PeriodMode>(
-                    segments: const [
-                      ButtonSegment(value: _PeriodMode.month, label: Text('Month')),
-                      ButtonSegment(value: _PeriodMode.year, label: Text('Year')),
-                      ButtonSegment(value: _PeriodMode.custom, label: Text('Custom')),
-                    ],
-                    selected: {_periodMode},
-                    onSelectionChanged: (s) =>
-                        setState(() => _periodMode = s.first),
-                  ),
-                  if (_periodMode != _PeriodMode.custom)
-                    DropdownButton<int>(
-                      value: _selectedYear,
-                      items: [now.year - 2, now.year - 1, now.year]
-                          .map((y) =>
-                              DropdownMenuItem(value: y, child: Text('$y')))
-                          .toList(),
-                      onChanged: (y) =>
-                          setState(() => _selectedYear = y ?? _selectedYear),
-                    ),
-                  if (_periodMode == _PeriodMode.month)
-                    DropdownButton<int>(
-                      value: _selectedMonth,
-                      items: List.generate(
-                        12,
-                        (i) => DropdownMenuItem(
-                          value: i + 1,
-                          child: Text(
-                            DairyMath.formatShortMonthYear(_selectedYear, i + 1)
-                                .split(' ')
-                                .first,
-                          ),
-                        ),
-                      ),
-                      onChanged: (m) =>
-                          setState(() => _selectedMonth = m ?? _selectedMonth),
-                    ),
-                  if (_periodMode == _PeriodMode.custom)
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await showDateRangePicker(
-                          context: context,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime.now().add(const Duration(days: 1)),
-                          initialDateRange: DateTimeRange(
-                            start: _customStart,
-                            end: _customEnd,
-                          ),
-                        );
-                        if (picked != null) {
-                          setState(() {
-                            _customStart = picked.start;
-                            _customEnd = picked.end;
-                          });
-                        }
-                      },
-                      icon: const Icon(Icons.date_range, size: 18),
-                      label: Text(
-                        '${DairyMath.formatDateDisplay(_customStart)} – ${DairyMath.formatDateDisplay(_customEnd)}',
-                      ),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: () => _exportPdf(
-                      state,
-                      customer,
-                      overview.totalOutstandingPaise,
-                    ),
-                    icon: const Icon(Icons.picture_as_pdf, size: 18),
-                    label: const Text('PDF'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => _exportCsv(state, customer),
-                    icon: const Icon(Icons.table_chart_outlined, size: 18),
-                    label: const Text('CSV'),
-                  ),
-                ],
-              ),
-            ),
-            TabBar(
-              controller: _tabController,
-              tabs: [
-                Tab(text: l10n.t('overview')),
-                Tab(text: l10n.t('deliveries')),
-                Tab(text: l10n.t('bills')),
-                Tab(text: l10n.t('payments')),
-              ],
-            ),
-            Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _OverviewTab(
-                    customer: customer,
-                    state: state,
-                    selectedYear: _selectedYear,
-                  ),
-                  _DeliveriesTab(
-                    customer: customer,
-                    state: state,
-                    start: range.start,
-                    end: range.end,
-                  ),
-                  _BillsTab(
-                    customer: customer,
-                    state: state,
-                    onSendWhatsApp: () =>
-                        _openWhatsAppMonthPicker(context, state, customer),
-                  ),
-                  _PaymentsTab(
-                    customer: customer,
-                    state: state,
-                    start: range.start,
-                    end: range.end,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-
-        if (widget.embedded) return body;
-        return Scaffold(
-          appBar: AppBar(title: Text(customer.name)),
-          body: body,
-        );
-      },
+        ],
+      ),
     );
   }
 }
 
-class _KpiPill extends StatelessWidget {
-  const _KpiPill({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
+class _MilkLineTile extends StatelessWidget {
+  const _MilkLineTile({required this.line});
 
-  final String label;
-  final String value;
-  final Color color;
+  final BillLine line;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final l = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w600,
+          Icon(
+            line.shift == Shift.morning
+                ? Icons.wb_sunny_outlined
+                : Icons.nights_stay_outlined,
+            size: 18,
+            color: AppColors.textSecondary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${l.dayMonth(Dates.parse(line.dateKey))} • ${l.t(line.shift.l10nKey)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(width: 8),
           Text(
-            value,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: color,
+            Money.litres(line.ml),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 76,
+            child: Text(
+              Money.format(line.amountPaise),
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -528,387 +550,71 @@ class _KpiPill extends StatelessWidget {
   }
 }
 
-class _OverviewTab extends StatelessWidget {
-  const _OverviewTab({
-    required this.customer,
-    required this.state,
-    required this.selectedYear,
+class _BillMonthTile extends StatelessWidget {
+  const _BillMonthTile({
+    required this.bill,
+    required this.month,
+    required this.onTap,
   });
 
-  final Customer customer;
-  final AppState state;
-  final int selectedYear;
+  final CustomerBill? bill;
+  final Month month;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    // 12-month Year View: monthly litres, milk charges, payments received, closing balance
-    final rows = <Map<String, dynamic>>[];
-    var runningClosing = 0;
-
-    // Include opening adjustments before selectedYear
-    for (final adj in state.adjustments) {
-      if (!adj.reversed &&
-          adj.customerId == customer.id &&
-          adj.effectiveDate.year < selectedYear &&
-          adj.kind != 'advance_credit') {
-        runningClosing += adj.amountPaise;
-      }
-    }
-    for (final d in state.deliveries) {
-      final dt = DairyMath.parseDateKey(d.dateKey);
-      if (d.customerId == customer.id &&
-          d.status.isBillable &&
-          dt.year < selectedYear) {
-        runningClosing += d.lineChargePaise;
-      }
-    }
-    for (final p in state.payments) {
-      if (!p.reversed &&
-          p.customerId == customer.id &&
-          p.paymentDate.year < selectedYear) {
-        runningClosing -= p.amountPaise;
-      }
-    }
-
-    for (var m = 1; m <= 12; m++) {
-      final pKey = DairyMath.periodKey(selectedYear, m);
-      final moDeliveries = state.deliveries.where((d) =>
-          d.customerId == customer.id &&
-          d.periodKey == pKey &&
-          d.status.isBillable);
-      final litresMl = moDeliveries.fold<int>(0, (s, d) => s + d.quantityMl);
-      final charges = moDeliveries.fold<int>(0, (s, d) => s + d.lineChargePaise);
-      final adjMonth = state.adjustments
-          .where((a) =>
-              !a.reversed &&
-              a.customerId == customer.id &&
-              a.periodKey == pKey &&
-              a.kind != 'advance_credit')
-          .fold<int>(0, (s, a) => s + a.amountPaise);
-      final paid = state.payments
-          .where((p) =>
-              !p.reversed &&
-              p.customerId == customer.id &&
-              p.paymentDate.year == selectedYear &&
-              p.paymentDate.month == m)
-          .fold<int>(0, (s, p) => s + p.amountPaise);
-      runningClosing += charges + adjMonth - paid;
-      rows.add({
-        'month': DairyMath.formatShortMonthYear(selectedYear, m),
-        'litres': litresMl,
-        'charges': charges,
-        'paid': paid,
-        'closing': runningClosing,
-      });
-    }
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Delivery Defaults & Details',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Schedule: ${customer.schedule.value.toUpperCase()} • Morning: ${DairyMath.formatMlAsLitres(customer.defaultMorningMl)} • Evening: ${DairyMath.formatMlAsLitres(customer.defaultEveningMl)}',
-                ),
-                Text(
-                  'Rate: ${DairyMath.formatPaise(customer.pricePerLitrePaise)}/L • WhatsApp: ${customer.effectiveWhatsAppNumber.isEmpty ? 'Not saved' : customer.effectiveWhatsAppNumber}',
-                ),
-                if (customer.address.isNotEmpty)
-                  Text('Address: ${customer.address}'),
-                if (customer.notes.isNotEmpty) Text('Notes: ${customer.notes}'),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$selectedYear Year View (12 Months)',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    columns: const [
-                      DataColumn(label: Text('Month')),
-                      DataColumn(label: Text('Litres'), numeric: true),
-                      DataColumn(label: Text('Charges'), numeric: true),
-                      DataColumn(label: Text('Paid'), numeric: true),
-                      DataColumn(label: Text('Closing Bal'), numeric: true),
-                    ],
-                    rows: rows
-                        .map((r) => DataRow(cells: [
-                              DataCell(Text(r['month'] as String)),
-                              DataCell(Text(
-                                  DairyMath.formatMlAsLitres(r['litres'] as int))),
-                              DataCell(Text(
-                                  DairyMath.formatPaise(r['charges'] as int))),
-                              DataCell(
-                                  Text(DairyMath.formatPaise(r['paid'] as int))),
-                              DataCell(Text(
-                                  DairyMath.formatPaise(r['closing'] as int))),
-                            ]))
-                        .toList(),
+    final l = context.l10n;
+    final b = bill;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.monthYear(month),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _DeliveriesTab extends StatelessWidget {
-  const _DeliveriesTab({
-    required this.customer,
-    required this.state,
-    required this.start,
-    required this.end,
-  });
-
-  final Customer customer;
-  final AppState state;
-  final DateTime start;
-  final DateTime end;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = state.deliveries.where((d) {
-      if (d.customerId != customer.id) return false;
-      final dt = DairyMath.parseDateKey(d.dateKey);
-      return !dt.isBefore(start) && !dt.isAfter(end);
-    }).toList()
-      ..sort((a, b) => b.dateKey.compareTo(a.dateKey));
-
-    if (items.isEmpty) {
-      return const EmptyStateView(
-        icon: Icons.local_shipping_outlined,
-        title: 'No Deliveries in Selected Period',
-        subtitle: 'Change the month, year, or custom range above to see past deliveries.',
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 6),
-      itemBuilder: (context, idx) {
-        final d = items[idx];
-        return Card(
-          child: ListTile(
-            title: Text(
-              '${d.dateKey} • ${d.shift == MilkShift.morning ? 'Morning' : 'Evening'}',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              '${DairyMath.formatMlAsLitres(d.quantityMl)} @ ${DairyMath.formatPaise(d.ratePerLitrePaise)}/L',
-            ),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  DairyMath.formatPaise(d.lineChargePaise),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                StatusBadge.delivery(context, d.status),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _BillsTab extends StatelessWidget {
-  const _BillsTab({
-    required this.customer,
-    required this.state,
-    required this.onSendWhatsApp,
-  });
-
-  final Customer customer;
-  final AppState state;
-  final VoidCallback onSendWhatsApp;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final custInvoices = state.invoices
-        .where((i) => i.customerId == customer.id)
-        .toList()
-      ..sort((a, b) => b.periodKey.compareTo(a.periodKey));
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          child: SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.whatsapp),
-              onPressed: onSendWhatsApp,
-              icon: const Icon(Icons.chat),
-              label: Text(l10n.sendBillOnWhatsApp),
-            ),
-          ),
-        ),
-        Expanded(
-          child: custInvoices.isEmpty
-              ? const EmptyStateView(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'No Finalized Bills Yet',
-                  subtitle:
-                      'Finalize a monthly bill from the Billing tab, or tap Send Bill on WhatsApp above to preview.',
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: custInvoices.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, idx) {
-                    final inv = custInvoices[idx];
-                    final live = BillingEngine.computeLiveSummary(
-                      invoice: inv,
-                      customer: customer,
-                      allCustomerInvoices: custInvoices,
-                      allCustomerAdjustments: state.adjustments,
-                    );
-                    return Card(
-                      child: ListTile(
-                        title: Text(
-                          '${inv.periodKey} • ${inv.invoiceNumber}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          'Milk: ${DairyMath.formatPaise(inv.newMilkChargesPaise)} • Remaining on this bill: ${DairyMath.formatPaise(inv.remainingPaise)} • Live Payable: ${DairyMath.formatPaise(live.amountPayablePaise)}',
-                        ),
-                        trailing: Wrap(
-                          spacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            StatusBadge.invoice(
-                                context, inv.effectiveStatus(DateTime.now())),
-                            IconButton(
-                              tooltip: l10n.sendBillOnWhatsApp,
-                              icon: const Icon(Icons.chat, color: AppColors.whatsapp),
-                              onPressed: () {
-                                showModalBottomSheet<void>(
-                                  context: context,
-                                  isScrollControlled: true,
-                                  useSafeArea: true,
-                                  builder: (_) => WhatsAppBillSheet(
-                                    customerId: customer.id,
-                                    invoice: inv,
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  InvoiceDetailScreen(invoiceId: inv.id),
-                            ),
-                          );
-                        },
+                  if (b != null)
+                    Text(
+                      '${Money.litres(b.milkMl)} • ${Money.format(b.milkPaise)}',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                ],
+              ),
+            ),
+            if (b != null)
+              Flexible(child: StatusChip(status: b.status, dense: true)),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textSecondary,
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
-class _PaymentsTab extends StatelessWidget {
-  const _PaymentsTab({
-    required this.customer,
-    required this.state,
-    required this.start,
-    required this.end,
-  });
+class _Empty extends StatelessWidget {
+  const _Empty(this.text);
 
-  final Customer customer;
-  final AppState state;
-  final DateTime start;
-  final DateTime end;
+  final String text;
 
   @override
-  Widget build(BuildContext context) {
-    final items = state.payments
-        .where((p) =>
-            p.customerId == customer.id &&
-            !p.paymentDate.isBefore(start) &&
-            !p.paymentDate.isAfter(end))
-        .toList()
-      ..sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
-
-    if (items.isEmpty) {
-      return const EmptyStateView(
-        icon: Icons.payments_outlined,
-        title: 'No Payments in Selected Period',
-        subtitle: 'Payments recorded for this customer will appear here with receipts.',
-      );
-    }
-
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 6),
-      itemBuilder: (context, idx) {
-        final p = items[idx];
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor:
-                  p.reversed ? AppColors.overdueBg : AppColors.paidBg,
-              child: Icon(
-                p.reversed ? Icons.undo : Icons.payments_outlined,
-                color: p.reversed ? AppColors.overdue : AppColors.paid,
-              ),
-            ),
-            title: Text(
-              '${DairyMath.formatPaise(p.amountPaise)} • ${p.method.displayLabel}${p.reversed ? ' (REVERSED)' : ''}',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                decoration: p.reversed ? TextDecoration.lineThrough : null,
-              ),
-            ),
-            subtitle: Text(
-              '${DairyMath.formatDateDisplay(p.paymentDate)}${p.reference.isNotEmpty ? ' • Ref: ${p.reference}' : ''}${p.reversalReason != null ? '\nReversal: ${p.reversalReason}' : ''}',
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 24),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: const TextStyle(color: AppColors.textSecondary),
+    ),
+  );
 }

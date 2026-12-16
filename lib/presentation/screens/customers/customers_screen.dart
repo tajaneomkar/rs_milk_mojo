@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../core/constants/app_colors.dart';
-import '../../../core/l10n/app_localizations.dart';
-import '../../../core/utils/dairy_math.dart';
-import '../../../domain/services/billing_engine.dart';
-import '../../../state/app_cubit.dart';
-import '../../widgets/empty_state_view.dart';
-import '../../widgets/filter_chip_bar.dart';
+
+import '../../../core/l10n/l10n.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/dates.dart';
+import '../../../core/utils/money.dart';
+import '../../../domain/billing/billing.dart';
+import '../../../domain/models/customer.dart';
+import '../../../domain/models/enums.dart';
+import '../../../state/farm_cubit.dart';
+import '../../widgets/common.dart';
+import '../../widgets/feedback.dart';
 import 'customer_detail_screen.dart';
-import 'customer_form_dialog.dart';
+import 'customer_form_screen.dart';
 
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
@@ -18,317 +22,295 @@ class CustomersScreen extends StatefulWidget {
 }
 
 class _CustomersScreenState extends State<CustomersScreen> {
-  final _searchCtrl = TextEditingController();
-  String _searchQuery = '';
-  String? _selectedRoute;
-  bool _showArchived = false;
-  String? _selectedCustomerId;
-  int _pageLimit = 25;
+  final _search = TextEditingController();
+  String _query = '';
+  bool _showStopped = false;
 
   @override
   void dispose() {
-    _searchCtrl.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  void _clearFilters() {
-    setState(() {
-      _searchCtrl.clear();
-      _searchQuery = '';
-      _selectedRoute = null;
-      _showArchived = false;
-    });
+  Future<void> _add() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const CustomerFormScreen()));
+  }
+
+  void _open(Customer c) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => CustomerDetailScreen(customerId: c.id)),
+    );
+  }
+
+  bool _matches(Customer c) {
+    if (_query.isEmpty) return true;
+    final q = _query.toLowerCase();
+    final digits = q.replaceAll(RegExp(r'\D'), '');
+    return c.name.toLowerCase().contains(q) ||
+        (digits.isNotEmpty && c.phone.contains(digits));
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await context.read<FarmCubit>().refreshAll();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final isWide = MediaQuery.sizeOf(context).width >= 900;
-
-    return BlocBuilder<AppCubit, AppState>(
-      builder: (context, state) {
-        final routes = state.customers
-            .map((c) => c.route.trim())
-            .where((r) => r.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
-
-        final filtered = state.customers.where((c) {
-          if (c.archived != _showArchived) return false;
-          if (_selectedRoute != null && c.route != _selectedRoute) return false;
-          if (_searchQuery.isNotEmpty) {
-            final q = _searchQuery.toLowerCase();
-            final match = c.name.toLowerCase().contains(q) ||
-                c.customerNumber.toLowerCase().contains(q) ||
-                c.phone.toLowerCase().contains(q) ||
-                c.route.toLowerCase().contains(q);
-            if (!match) return false;
+    final l = context.l10n;
+    return Scaffold(
+      appBar: AppBar(title: Text(l.t('cust_title'))),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _add,
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: Text(l.t('cust_add')),
+      ),
+      body: BlocBuilder<FarmCubit, FarmState>(
+        builder: (context, _) {
+          final cubit = context.read<FarmCubit>();
+          final all = cubit.customers;
+          if (all.isEmpty) {
+            return EmptyState(
+              icon: Icons.people_outline_rounded,
+              title: l.t('cust_empty_title'),
+              message: l.t('cust_empty_msg'),
+              actionLabel: l.t('cust_add'),
+              onAction: _add,
+            );
           }
-          return true;
-        }).toList();
-
-        final paged = filtered.take(_pageLimit).toList();
-        final activeTags = <ActiveFilterTag>[
-          if (_searchQuery.isNotEmpty)
-            ActiveFilterTag(
-              label: 'Search: $_searchQuery',
-              onRemove: () => setState(() {
-                _searchCtrl.clear();
-                _searchQuery = '';
-              }),
-            ),
-          if (_selectedRoute != null)
-            ActiveFilterTag(
-              label: 'Route: $_selectedRoute',
-              onRemove: () => setState(() => _selectedRoute = null),
-            ),
-          if (_showArchived)
-            ActiveFilterTag(
-              label: 'Archived',
-              onRemove: () => setState(() => _showArchived = false),
-            ),
-        ];
-
-        final now = DateTime.now();
-
-        final listPane = Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-              child: Column(
-                children: [
-                  Row(
+          final list = all
+              .where((c) => c.active != _showStopped && _matches(c))
+              .toList();
+          final month = Month.current();
+          final pad = pagePadding(context, top: 0, bottom: 96);
+          return PageBody(
+            child: Column(
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(pad.left, 4, pad.right, 8),
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchCtrl,
-                          decoration: InputDecoration(
-                            hintText: l10n.t('search_customers'),
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: _searchQuery.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear),
-                                    onPressed: () => setState(() {
-                                      _searchCtrl.clear();
-                                      _searchQuery = '';
-                                    }),
-                                  )
-                                : null,
-                          ),
-                          onChanged: (v) =>
-                              setState(() => _searchQuery = v.trim()),
+                      TextField(
+                        controller: _search,
+                        onChanged: (v) => setState(() => _query = v.trim()),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: l.t('cust_search'),
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: l.t('close'),
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () {
+                                    _search.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 48,
-                        child: FilledButton.icon(
-                          onPressed: () async {
-                            final created = await showDialog(
-                              context: context,
-                              builder: (_) => const CustomerFormDialog(),
-                            );
-                            if (created != null && isWide) {
-                              setState(() => _selectedCustomerId = created.id);
-                            }
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ChoiceChips<bool>(
+                          values: const [false, true],
+                          selected: _showStopped,
+                          labelOf: (stopped) {
+                            final n = all
+                                .where((c) => c.active != stopped)
+                                .length;
+                            return '${l.t(stopped ? 'cust_stopped' : 'cust_active')} ($n)';
                           },
-                          icon: const Icon(Icons.person_add),
-                          label: Text(l10n.addCustomer),
+                          onSelected: (v) => setState(() => _showStopped = v),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      SegmentedButton<bool>(
-                        segments: [
-                          ButtonSegment(
-                            value: false,
-                            label: Text(l10n.t('active_customers')),
-                          ),
-                          ButtonSegment(
-                            value: true,
-                            label: Text(l10n.t('archived_customers')),
-                          ),
-                        ],
-                        selected: {_showArchived},
-                        onSelectionChanged: (s) =>
-                            setState(() => _showArchived = s.first),
-                      ),
-                      const SizedBox(width: 10),
-                      if (routes.isNotEmpty)
-                        Expanded(
-                          child: DropdownButtonFormField<String?>(
-                            value: _selectedRoute,
-                            decoration: const InputDecoration(
-                              labelText: 'Route',
-                              contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 8),
-                            ),
-                            items: [
-                              const DropdownMenuItem(
-                                value: null,
-                                child: Text('All Routes'),
-                              ),
-                              ...routes.map((r) =>
-                                  DropdownMenuItem(value: r, child: Text(r))),
-                            ],
-                            onChanged: (v) =>
-                                setState(() => _selectedRoute = v),
-                          ),
-                        ),
-                    ],
-                  ),
-                  FilterChipBar(
-                    activeTags: activeTags,
-                    onClearAll: _clearFilters,
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: paged.isEmpty
-                  ? EmptyStateView(
-                      icon: Icons.people_outline,
-                      title: _showArchived
-                          ? 'No Archived Customers'
-                          : 'No Customers Found',
-                      subtitle: _showArchived
-                          ? 'Archived customers are hidden from daily deliveries while keeping their full history.'
-                          : 'Add your first milk customer to start tracking daily deliveries and monthly bills.',
-                      actionLabel: _showArchived ? null : l10n.addCustomer,
-                      onAction: _showArchived
-                          ? null
-                          : () => showDialog(
-                                context: context,
-                                builder: (_) => const CustomerFormDialog(),
-                              ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 80),
-                      itemCount:
-                          paged.length + (filtered.length > paged.length ? 1 : 0),
-                      separatorBuilder: (_, __) => const SizedBox(height: 6),
-                      itemBuilder: (context, idx) {
-                        if (idx == paged.length) {
-                          return Center(
-                            child: OutlinedButton(
-                              onPressed: () =>
-                                  setState(() => _pageLimit += 25),
-                              child: Text(
-                                  'Load More (${filtered.length - paged.length} remaining)'),
-                            ),
-                          );
-                        }
-                        final c = paged[idx];
-                        final overview = BillingEngine.computeCustomerOverview(
-                          customer: c,
-                          currentYear: now.year,
-                          currentMonth: now.month,
-                          deliveries: state.deliveries,
-                          invoices: state.invoices,
-                          adjustments: state.adjustments,
-                          payments: state.payments,
-                        );
-                        final selected = isWide && _selectedCustomerId == c.id;
-                        return Card(
-                          color: selected
-                              ? AppColors.primaryContainer.withValues(alpha: 0.45)
-                              : null,
-                          child: ListTile(
-                            minVerticalPadding: 10,
-                            leading: CircleAvatar(
-                              backgroundColor: AppColors.primaryContainer,
-                              child: Text(
-                                c.name.isEmpty ? '?' : c.name[0].toUpperCase(),
-                                style: const TextStyle(
-                                  color: AppColors.primary,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              c.name,
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: Text(
-                              [
-                                if (c.route.isNotEmpty) c.route,
-                                'AM ${DairyMath.formatMlAsLitres(c.defaultMorningMl)} / PM ${DairyMath.formatMlAsLitres(c.defaultEveningMl)}',
-                                '${DairyMath.formatPaise(c.pricePerLitrePaise)}/L',
-                              ].join(' • '),
-                            ),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  DairyMath.formatPaise(
-                                      overview.totalOutstandingPaise),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: overview.totalOutstandingPaise > 0
-                                        ? AppColors.overdue
-                                        : AppColors.paid,
+                ),
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: _refresh,
+                    child: list.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              const SizedBox(height: 48),
+                              Center(
+                                child: Text(
+                                  l.t(
+                                    _query.isNotEmpty
+                                        ? 'cust_no_match'
+                                        : 'cust_no_stopped',
                                   ),
-                                ),
-                                const Text(
-                                  'Due',
-                                  style: TextStyle(
-                                    fontSize: 11,
+                                  style: const TextStyle(
                                     color: AppColors.textSecondary,
                                   ),
                                 ),
-                              ],
+                              ),
+                            ],
+                          )
+                        : ListView.separated(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(
+                              pad.left,
+                              0,
+                              pad.right,
+                              pad.bottom,
                             ),
-                            onTap: () {
-                              if (isWide) {
-                                setState(() => _selectedCustomerId = c.id);
-                              } else {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        CustomerDetailScreen(customerId: c.id),
-                                  ),
-                                );
-                              }
+                            itemCount: list.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (context, i) {
+                              final c = list[i];
+                              return _CustomerCard(
+                                customer: c,
+                                bill: cubit.bill(c, month),
+                                balance: cubit.balance(c),
+                                onTap: () => _open(c),
+                              );
                             },
                           ),
-                        );
-                      },
-                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        );
-
-        if (!isWide) return listPane;
-
-        final activeSelection = _selectedCustomerId ??
-            (paged.isNotEmpty ? paged.first.id : null);
-
-        return Row(
-          children: [
-            SizedBox(width: 400, child: listPane),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: activeSelection == null
-                  ? const EmptyStateView(
-                      icon: Icons.person_search_outlined,
-                      title: 'Select a Customer',
-                      subtitle:
-                          'Choose a customer on the left to inspect 12+ months of deliveries, bills, and payments.',
-                    )
-                  : CustomerDetailScreen(
-                      key: ValueKey(activeSelection),
-                      customerId: activeSelection,
-                      embedded: true,
-                    ),
-            ),
-          ],
-        );
-      },
+          );
+        },
+      ),
     );
   }
+}
+
+class _CustomerCard extends StatelessWidget {
+  const _CustomerCard({
+    required this.customer,
+    required this.bill,
+    required this.balance,
+    required this.onTap,
+  });
+
+  final Customer customer;
+  final CustomerBill? bill;
+  final int balance;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final c = customer;
+    final shiftIcon = switch (c.shift) {
+      ShiftChoice.morning => Icons.wb_sunny_outlined,
+      ShiftChoice.evening => Icons.nights_stay_outlined,
+      ShiftChoice.both => Icons.sync_rounded,
+    };
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InitialAvatar(name: c.name, inactive: !c.active),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      c.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        TagChip(
+                          label: Money.litres(c.quantityMl),
+                          icon: Icons.water_drop_outlined,
+                          color: AppColors.primaryLight,
+                          textColor: AppColors.primaryDark,
+                        ),
+                        TagChip(label: l.t(c.shift.l10nKey), icon: shiftIcon),
+                        if (bill != null && bill!.status != BillStatus.none)
+                          StatusChip(status: bill!.status, dense: true),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 2,
+                      children: [
+                        if (bill != null)
+                          _Amount(
+                            label: l.t('cust_this_month'),
+                            value: Money.format(bill!.milkPaise),
+                          ),
+                        if (balance > 0)
+                          _Amount(
+                            label: l.t('cust_due'),
+                            value: Money.format(balance),
+                            color: AppColors.error,
+                          ),
+                        if (balance < 0)
+                          _Amount(
+                            label: l.t('cust_advance'),
+                            value: Money.format(-balance),
+                            color: AppColors.success,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Amount extends StatelessWidget {
+  const _Amount({required this.label, required this.value, this.color});
+
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$label: ',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        TextSpan(
+          text: value,
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+            color: color ?? AppColors.textPrimary,
+          ),
+        ),
+      ],
+    ),
+  );
 }

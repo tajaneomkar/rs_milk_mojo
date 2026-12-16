@@ -1,0 +1,72 @@
+// Expense strings: [English, Marathi, Hindi]
+const Map<String, List<String>> expenseStrings = {
+  'exp_dairy_title': ['Dairy expenses', 'डेअरी खर्च', 'डेयरी खर्च'],
+  'exp_home_title': ['Household expenses', 'घरखर्च', 'घर खर्च'],
+  'exp_add': ['Add expense', 'खर्च जोडा', 'खर्च जोड़ें'],
+  'exp_edit': ['Edit expense', 'खर्च बदला', 'खर्च बदलें'],
+  'exp_category': ['Category', 'प्रकार', 'प्रकार'],
+  'exp_amount': ['Amount (₹)', 'रक्कम (₹)', 'रकम (₹)'],
+  'exp_cow': ['Cow', 'गाय', 'गाय'],
+  'exp_no_cow': [
+    'Not for a single cow',
+    'कोणत्याही एका गायीसाठी नाही',
+    'किसी एक गाय के लिए नहीं',
+  ],
+  'exp_note': ['Description', 'तपशील', 'विवरण'],
+  'exp_saved': [
+    'Expense saved successfully.',
+    'खर्च जतन केला.',
+    'खर्च सेव हुआ.',
+  ],
+  'exp_month_total': [
+    'Total this month',
+    'या महिन्याचा एकूण खर्च',
+    'इस महीने का कुल खर्च',
+  ],
+  'exp_by_category': ['By category', 'प्रकारानुसार', 'प्रकार के अनुसार'],
+  'exp_list': ['Expenses', 'खर्चाची यादी', 'खर्च की सूची'],
+  'exp_empty_title': [
+    'No expenses in this month',
+    'या महिन्यात खर्च नाही',
+    'इस महीने कोई खर्च नहीं',
+  ],
+  'exp_empty_msg': [
+    'Tap "Add expense" to record one.',
+    'नोंदवण्यासाठी "खर्च जोडा" दाबा.',
+    'दर्ज करने के लिए "खर्च जोड़ें" दबाएं.',
+  ],
+  'exp_home_note': [
+    'Household expenses are kept separate. They are not counted in dairy profit.',
+    'घरखर्च वेगळा ठेवला आहे. तो डेअरीच्या नफ्यात धरला जात नाही.',
+    'घर खर्च अलग रखा है. यह डेयरी मुनाफे में नहीं गिना जाता.',
+  ],
+  'exp_cow_note': [
+    'Cow expenses are part of dairy expenses (counted once).',
+    'गायींचा खर्च डेअरी खर्चातच धरला आहे (एकदाच).',
+    'गायों का खर्च डेयरी खर्च में शामिल है (एक बार).',
+  ],
+  'exp_delete_title': [
+    'Delete this expense?',
+    'हा खर्च काढायचा?',
+    'यह खर्च हटाएं?',
+  ],
+
+  // Categories
+  'cat_cattleFeed': ['Cattle feed', 'पशुखाद्य', 'पशु आहार'],
+  'cat_fodder': ['Fodder', 'चारा', 'चारा'],
+  'cat_medicine': ['Medicine', 'औषध', 'दवा'],
+  'cat_doctor': ['Veterinary doctor', 'पशुवैद्य', 'पशु डॉक्टर'],
+  'cat_vaccination': ['Vaccination', 'लसीकरण', 'टीकाकरण'],
+  'cat_treatment': ['Treatment', 'उपचार', 'इलाज'],
+  'cat_electricity': ['Electricity', 'वीज बिल', 'बिजली'],
+  'cat_water': ['Water', 'पाणी', 'पानी'],
+  'cat_labour': ['Labour', 'मजुरी', 'मजदूरी'],
+  'cat_transport': ['Transport', 'वाहतूक', 'परिवहन'],
+  'cat_equipment': ['Equipment', 'साधने', 'उपकरण'],
+  'cat_maintenance': ['Maintenance', 'दुरुस्ती', 'मरम्मत'],
+  'cat_groceries': ['Groceries', 'किराणा', 'किराना'],
+  'cat_education': ['Education', 'शिक्षण', 'शिक्षा'],
+  'cat_medical': ['Medical', 'दवाखाना', 'इलाज / दवा'],
+  'cat_shopping': ['Shopping', 'खरेदी', 'खरीदारी'],
+  'cat_other': ['Other', 'इतर', 'अन्य'],
+};

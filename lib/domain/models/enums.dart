@@ -1,287 +1,133 @@
-/// Core enumerations for Dairy Ledger domain entities.
-enum FarmRole {
-  owner('owner'),
-  staff('staff');
+/// A single delivery round.
+enum Shift {
+  morning,
+  evening;
 
-  const FarmRole(this.value);
-  final String value;
+  static Shift parse(String? raw) => raw == 'evening' ? evening : morning;
 
-  static FarmRole fromString(String? raw) =>
-      raw == 'staff' ? FarmRole.staff : FarmRole.owner;
+  String get l10nKey => name; // 'morning' / 'evening'
 }
 
-enum MilkShift {
-  morning('morning'),
-  evening('evening');
+/// Which round(s) a farmer works or a customer receives milk in.
+enum ShiftChoice {
+  morning,
+  evening,
+  both;
 
-  const MilkShift(this.value);
-  final String value;
-
-  static MilkShift fromString(String? raw) =>
-      raw == 'evening' ? MilkShift.evening : MilkShift.morning;
-}
-
-enum DeliverySchedule {
-  morning('morning'),
-  evening('evening'),
-  both('both');
-
-  const DeliverySchedule(this.value);
-  final String value;
-
-  static DeliverySchedule fromString(String? raw) {
+  static ShiftChoice parse(String? raw) {
     switch (raw) {
-      case 'morning':
-        return DeliverySchedule.morning;
       case 'evening':
-        return DeliverySchedule.evening;
+        return evening;
+      case 'both':
+        return both;
       default:
-        return DeliverySchedule.both;
+        return morning;
     }
   }
 
-  bool includesShift(MilkShift shift) {
-    if (this == DeliverySchedule.both) return true;
-    return (this == DeliverySchedule.morning && shift == MilkShift.morning) ||
-        (this == DeliverySchedule.evening && shift == MilkShift.evening);
-  }
-}
+  bool includes(Shift s) =>
+      this == both ||
+      (this == morning && s == Shift.morning) ||
+      (this == evening && s == Shift.evening);
 
-enum DeliveryStatus {
-  draft('draft'),
-  delivered('delivered'),
-  skipped('skipped'),
-  paused('paused'),
-  missed('missed');
-
-  const DeliveryStatus(this.value);
-  final String value;
-
-  static DeliveryStatus fromString(String? raw) {
-    switch (raw) {
-      case 'delivered':
-        return DeliveryStatus.delivered;
-      case 'skipped':
-        return DeliveryStatus.skipped;
-      case 'paused':
-        return DeliveryStatus.paused;
-      case 'missed':
-        return DeliveryStatus.missed;
-      default:
-        return DeliveryStatus.draft;
+  /// Shift to preselect on the milk entry screen.
+  Shift defaultShift(DateTime now) {
+    switch (this) {
+      case morning:
+        return Shift.morning;
+      case evening:
+        return Shift.evening;
+      case both:
+        return now.hour < 14 ? Shift.morning : Shift.evening;
     }
   }
 
-  bool get isBillable => this == DeliveryStatus.delivered;
-  bool get isConfirmedFinal => this != DeliveryStatus.draft;
-}
-
-enum InvoiceStatus {
-  draft('draft'),
-  unpaid('unpaid'),
-  partiallyPaid('partially_paid'),
-  paid('paid'),
-  overdue('overdue');
-
-  const InvoiceStatus(this.value);
-  final String value;
-
-  static InvoiceStatus fromString(String? raw) {
-    switch (raw) {
-      case 'draft':
-        return InvoiceStatus.draft;
-      case 'partially_paid':
-        return InvoiceStatus.partiallyPaid;
-      case 'paid':
-        return InvoiceStatus.paid;
-      case 'overdue':
-        return InvoiceStatus.overdue;
-      default:
-        return InvoiceStatus.unpaid;
-    }
-  }
+  String get l10nKey => this == both ? 'both_shifts' : name;
 }
 
 enum PaymentMethod {
-  cash('cash'),
-  upi('upi'),
-  bankTransfer('bank_transfer'),
-  other('other');
+  cash,
+  upi,
+  bank,
+  other;
 
-  const PaymentMethod(this.value);
-  final String value;
-
-  static PaymentMethod fromString(String? raw) {
+  static PaymentMethod parse(String? raw) {
     switch (raw) {
       case 'upi':
-        return PaymentMethod.upi;
+        return upi;
+      case 'bank':
       case 'bank_transfer':
-        return PaymentMethod.bankTransfer;
+        return bank;
       case 'other':
-        return PaymentMethod.other;
+        return other;
       default:
-        return PaymentMethod.cash;
+        return cash;
     }
   }
 
-  String get displayLabel {
-    switch (this) {
-      case PaymentMethod.cash:
-        return 'Cash';
-      case PaymentMethod.upi:
-        return 'UPI';
-      case PaymentMethod.bankTransfer:
-        return 'Bank Transfer';
-      case PaymentMethod.other:
-        return 'Other';
-    }
-  }
+  String get l10nKey => 'pay_$name';
 }
 
-enum CowStatus {
-  lactating('lactating'),
-  dry('dry'),
-  pregnant('pregnant'),
-  sick('sick'),
-  retired('retired');
+enum ExpenseKind {
+  dairy,
+  household;
 
-  const CowStatus(this.value);
-  final String value;
-
-  static CowStatus fromString(String? raw) {
-    switch (raw) {
-      case 'dry':
-        return CowStatus.dry;
-      case 'pregnant':
-        return CowStatus.pregnant;
-      case 'sick':
-        return CowStatus.sick;
-      case 'retired':
-        return CowStatus.retired;
-      default:
-        return CowStatus.lactating;
-    }
-  }
-
-  String get displayLabel {
-    switch (this) {
-      case CowStatus.lactating:
-        return 'Lactating';
-      case CowStatus.dry:
-        return 'Dry';
-      case CowStatus.pregnant:
-        return 'Pregnant';
-      case CowStatus.sick:
-        return 'Under Care';
-      case CowStatus.retired:
-        return 'Retired';
-    }
-  }
+  static ExpenseKind parse(String? raw) =>
+      raw == 'household' ? household : dairy;
 }
 
-enum HerdEventType {
-  calving('calving'),
-  breeding('breeding'),
-  vaccination('vaccination'),
-  healthCheck('health_check'),
-  other('other');
-
-  const HerdEventType(this.value);
-  final String value;
-
-  static HerdEventType fromString(String? raw) {
-    switch (raw) {
-      case 'calving':
-        return HerdEventType.calving;
-      case 'breeding':
-        return HerdEventType.breeding;
-      case 'vaccination':
-        return HerdEventType.vaccination;
-      case 'health_check':
-        return HerdEventType.healthCheck;
-      default:
-        return HerdEventType.other;
-    }
-  }
-
-  String get displayLabel {
-    switch (this) {
-      case HerdEventType.calving:
-        return 'Calving';
-      case HerdEventType.breeding:
-        return 'Breeding / AI';
-      case HerdEventType.vaccination:
-        return 'Vaccination';
-      case HerdEventType.healthCheck:
-        return 'Health Check';
-      case HerdEventType.other:
-        return 'Other';
-    }
-  }
-}
-
+/// Expense categories. [dairy]/[household] say where the category is offered,
+/// [cow] marks the categories offered for an individual cow.
 enum ExpenseCategory {
-  feed('feed'),
-  veterinary('veterinary'),
-  labour('labour'),
-  transport('transport'),
-  equipment('equipment'),
-  other('other');
+  cattleFeed(dairy: true, cow: true),
+  fodder(dairy: true, cow: true),
+  medicine(dairy: true, cow: true),
+  doctor(dairy: true, cow: true),
+  vaccination(dairy: true, cow: true),
+  treatment(dairy: true, cow: true),
+  electricity(dairy: true, household: true),
+  water(dairy: true),
+  labour(dairy: true),
+  transport(dairy: true, household: true),
+  equipment(dairy: true),
+  maintenance(dairy: true),
+  groceries(household: true),
+  education(household: true),
+  medical(household: true),
+  shopping(household: true),
+  other(dairy: true, cow: true, household: true);
 
-  const ExpenseCategory(this.value);
-  final String value;
+  const ExpenseCategory({
+    this.dairy = false,
+    this.cow = false,
+    this.household = false,
+  });
 
-  static ExpenseCategory fromString(String? raw) {
+  final bool dairy;
+  final bool cow;
+  final bool household;
+
+  static ExpenseCategory parse(String? raw) {
+    for (final c in values) {
+      if (c.name == raw) return c;
+    }
+    // Legacy values from the earlier version of the app.
     switch (raw) {
+      case 'feed':
+        return cattleFeed;
       case 'veterinary':
-        return ExpenseCategory.veterinary;
-      case 'labour':
-        return ExpenseCategory.labour;
-      case 'transport':
-        return ExpenseCategory.transport;
-      case 'equipment':
-        return ExpenseCategory.equipment;
-      case 'other':
-        return ExpenseCategory.other;
+        return doctor;
       default:
-        return ExpenseCategory.feed;
+        return other;
     }
   }
 
-  String get displayLabel {
-    switch (this) {
-      case ExpenseCategory.feed:
-        return 'Feed & Fodder';
-      case ExpenseCategory.veterinary:
-        return 'Veterinary Care';
-      case ExpenseCategory.labour:
-        return 'Labour';
-      case ExpenseCategory.transport:
-        return 'Transport';
-      case ExpenseCategory.equipment:
-        return 'Equipment';
-      case ExpenseCategory.other:
-        return 'Other';
-    }
-  }
-}
+  static List<ExpenseCategory> forKind(ExpenseKind kind) => values
+      .where((c) => kind == ExpenseKind.household ? c.household : c.dairy)
+      .toList();
 
-enum SyncRecordState {
-  synced('synced'),
-  pendingSync('pending_sync'),
-  failed('failed');
+  static List<ExpenseCategory> get forCow =>
+      values.where((c) => c.cow).toList();
 
-  const SyncRecordState(this.value);
-  final String value;
-
-  static SyncRecordState fromString(String? raw) {
-    switch (raw) {
-      case 'pending_sync':
-        return SyncRecordState.pendingSync;
-      case 'failed':
-        return SyncRecordState.failed;
-      default:
-        return SyncRecordState.synced;
-    }
-  }
+  String get l10nKey => 'cat_$name';
 }

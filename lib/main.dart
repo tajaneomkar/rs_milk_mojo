@@ -1,106 +1,126 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'core/constants/app_colors.dart';
-import 'core/l10n/app_localizations.dart';
-import 'injection/service_locator.dart';
-import 'presentation/screens/auth/auth_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'config/service_locator.dart';
+import 'core/l10n/l10n.dart';
+import 'core/theme/app_theme.dart';
+import 'domain/repositories/auth_repository.dart';
 import 'presentation/screens/auth/farm_setup_screen.dart';
-import 'presentation/widgets/responsive_shell.dart';
-import 'state/app_cubit.dart';
+import 'presentation/screens/auth/login_screen.dart';
+import 'presentation/screens/auth/splash_screen.dart';
+import 'presentation/shell/app_shell.dart';
+import 'state/farm_cubit.dart';
+import 'state/session_cubit.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await configureDependencies();
-  runApp(const DairyLedgerApp());
+  Object? startupError;
+  try {
+    await configureDependencies();
+  } catch (e) {
+    // Firebase is configured but could not start. Do NOT fall back to device
+    // storage: show a clear message instead.
+    startupError = e;
+    debugPrint('Startup error: $e');
+  }
+  runApp(
+    startupError == null ? const RsMilkMojoApp() : const _StartupFailedApp(),
+  );
 }
 
-class DairyLedgerApp extends StatelessWidget {
-  const DairyLedgerApp({super.key});
+class RsMilkMojoApp extends StatelessWidget {
+  const RsMilkMojoApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider<AppCubit>(
-      create: (_) => sl<AppCubit>()..initialize(),
-      child: BlocBuilder<AppCubit, AppState>(
+    return BlocProvider(
+      create: (_) => SessionCubit(
+        auth: sl<AuthRepository>(),
+        prefs: sl<SharedPreferences>(),
+        dataSourceFactory: sl<FarmDataSourceFactory>(),
+      )..start(),
+      child: BlocBuilder<SessionCubit, SessionState>(
+        buildWhen: (a, b) => a.language != b.language || a.status != b.status,
         builder: (context, state) {
           return MaterialApp(
-            title: 'Dairy Ledger',
+            key: ValueKey(
+              state.status == SessionStatus.ready
+                  ? state.user?.uid
+                  : state.status,
+            ),
+            title: 'RS Milk Mojo',
             debugShowCheckedModeBanner: false,
-            locale: state.locale,
-            supportedLocales: AppLocalizations.supportedLocales,
+            theme: AppTheme.build(state.language),
+            locale: Locale(state.language),
+            supportedLocales: L10n.supportedLocales,
             localizationsDelegates: const [
-              AppLocalizations.delegate,
+              L10n.delegate,
               GlobalMaterialLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
             ],
-            theme: ThemeData(
-              useMaterial3: true,
-              colorScheme: ColorScheme.fromSeed(
-                seedColor: AppColors.primary,
-                primary: AppColors.primary,
-                secondary: AppColors.secondary,
-                surface: AppColors.surface,
-              ),
-              scaffoldBackgroundColor: AppColors.background,
-              appBarTheme: const AppBarTheme(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              cardTheme: CardThemeData(
-                color: AppColors.surface,
-                elevation: 0.5,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.border, width: 0.8),
-                ),
-              ),
-              inputDecorationTheme: InputDecorationTheme(
-                filled: true,
-                fillColor: AppColors.surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              filledButtonTheme: FilledButtonThemeData(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(64, 46),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              outlinedButtonTheme: OutlinedButtonThemeData(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(64, 46),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-            ),
-            home: _buildHome(state),
+            builder: (context, child) {
+              if (state.status != SessionStatus.ready) return child!;
+              return BlocProvider(
+                create: (_) =>
+                    FarmCubit(context.read<SessionCubit>().repository),
+                child: child,
+              );
+            },
+            home: const _Root(),
           );
         },
       ),
     );
   }
+}
 
-  Widget _buildHome(AppState state) {
-    if (state.initializing) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
-    final user = state.user;
-    if (user == null || (!user.emailVerified && !user.isDemo)) {
-      return const AuthScreen();
-    }
-    if (state.activeFarm == null) {
-      return const FarmSetupScreen();
-    }
-    return const ResponsiveShell();
+class _Root extends StatelessWidget {
+  const _Root();
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<SessionCubit, SessionState>(
+      buildWhen: (a, b) => a.status != b.status || a.user != b.user,
+      builder: (context, state) {
+        switch (state.status) {
+          case SessionStatus.starting:
+            return const SplashScreen();
+          case SessionStatus.error:
+            return SplashScreen(
+              onRetry: () => context.read<SessionCubit>().start(),
+            );
+          case SessionStatus.signedOut:
+            return const LoginScreen();
+          case SessionStatus.needsSetup:
+            return const FarmSetupScreen();
+          case SessionStatus.ready:
+            return const AppShell();
+        }
+      },
+    );
+  }
+}
+
+class _StartupFailedApp extends StatelessWidget {
+  const _StartupFailedApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.build('mr'),
+      locale: const Locale('mr'),
+      supportedLocales: L10n.supportedLocales,
+      localizationsDelegates: const [
+        L10n.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: const SplashScreen(fatal: true),
+    );
   }
 }

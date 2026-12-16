@@ -1,8 +1,8 @@
 {
-  "name": "dairy-ledger-functions",
-  "description": "Cloud Functions for Dairy Ledger billing, carry-forward, payments, and staff invitations.",
+  "name": "rs-milk-mojo-functions",
+  "description": "Optional safety-net triggers that recalculate monthly milk and payment totals for RS Milk Mojo.",
+  "private": true,
   "scripts": {
-    "test": "node --test billing_core.test.js",
     "serve": "firebase emulators:start --only functions,firestore,auth,storage",
     "deploy": "firebase deploy --only functions"
   },
