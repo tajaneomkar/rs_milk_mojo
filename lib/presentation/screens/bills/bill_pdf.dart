@@ -17,11 +17,11 @@ import '../../../core/utils/dates.dart';
 import '../../../core/utils/money.dart';
 import '../../../domain/billing/billing.dart';
 import '../../../domain/models/farm.dart';
-import '../../widgets/async_button.dart';
-import '../../widgets/common.dart';
 import '../../widgets/feedback.dart';
 import 'bill_text.dart';
 import 'file_save_stub.dart' if (dart.library.io) 'file_save_io.dart';
+import 'jpeg_encoder_stub.dart'
+    if (dart.library.js_interop) 'jpeg_encoder_web.dart';
 
 /// A generated bill PDF plus its page images (for the preview screen).
 class BillPdfResult {
@@ -112,12 +112,12 @@ class BillPdf {
     required List<BillLine> lines,
   }) async {
     try {
-      // Make sure fonts are ready before drawing offscreen.
-      await Future<void>.delayed(Duration.zero);
+      // Let the button's spinner appear before the heavy work starts.
+      await _letSpinnerPaint();
       final rows = lines.isEmpty ? 1 : lines.length;
       final specs = _paginate(rows);
       final twice = twoShiftDates(lines);
-      final pngs = <Uint8List>[];
+      final rendered = <_RenderedPage>[];
       for (var i = 0; i < specs.length; i++) {
         final page = _BillPage(
           l: l,
@@ -129,33 +129,80 @@ class BillPdf {
           pageNumber: i + 1,
           pageCount: specs.length,
         );
-        pngs.add(await _renderPng(page, l.languageCode));
+        rendered.add(await _renderPage(page, l.languageCode));
+        await _letSpinnerPaint();
       }
-      final doc = pw.Document(
+      // Compressing the pages is CPU heavy, so it runs in a background
+      // isolate (on the web `compute` runs inline).
+      final bytes = await compute(_buildDocument, (
         title: fileName(bill),
         author: farm.dairyName,
-        creator: 'RS Milk Mojo',
+        pages: rendered,
+      ));
+      return BillPdfResult(
+        bytes: bytes,
+        pages: [for (final p in rendered) p.preview],
+        filename: fileName(bill),
       );
-      for (final png in pngs) {
-        final image = pw.MemoryImage(png);
-        doc.addPage(
-          pw.Page(
-            pageFormat: PdfPageFormat.a4,
-            margin: pw.EdgeInsets.zero,
-            build: (_) => pw.Image(image, fit: pw.BoxFit.fill),
-          ),
-        );
-      }
-      final bytes = await doc.save();
-      return BillPdfResult(bytes: bytes, pages: pngs, filename: fileName(bill));
     } catch (e, s) {
       debugPrint('PDF generation failed: $e\n$s');
       throw AppException('pdf_failed', detail: '$e');
     }
   }
 
-  /// Draws [page] offscreen and returns it as PNG bytes.
-  static Future<Uint8List> _renderPng(Widget page, String lang) async {
+  /// Waits for the current frame, and on the web also gives the browser time
+  /// to actually draw it before more work starts.
+  static Future<void> _letSpinnerPaint() async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (kIsWeb) await Future<void>.delayed(const Duration(milliseconds: 60));
+  }
+
+  /// Puts the rendered pages into a PDF. The raw pixels are embedded
+  /// directly; going through the PNG would mean decoding it again in Dart.
+  static Future<Uint8List> _buildDocument(
+    ({String title, String author, List<_RenderedPage> pages}) args,
+  ) {
+    final doc = pw.Document(
+      title: args.title,
+      author: args.author,
+      creator: 'RS Milk Mojo',
+    );
+    for (final page in args.pages) {
+      final rgba = page.rgba;
+      final pw.ImageProvider image;
+      if (rgba == null) {
+        // Already a JPEG, which a PDF can contain as it is.
+        image = pw.MemoryImage(page.preview);
+      } else {
+        final rgb = Uint8List(page.width * page.height * 3);
+        for (var o = 0, i = 0; o < rgb.length; o += 3, i += 4) {
+          rgb[o] = rgba[i];
+          rgb[o + 1] = rgba[i + 1];
+          rgb[o + 2] = rgba[i + 2];
+        }
+        image = pw.ImageProxy(
+          PdfImage(
+            doc.document,
+            image: rgb,
+            width: page.width,
+            height: page.height,
+            alpha: false,
+          ),
+        );
+      }
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (_) => pw.Image(image, fit: pw.BoxFit.fill),
+        ),
+      );
+    }
+    return doc.save();
+  }
+
+  /// Draws [page] offscreen.
+  static Future<_RenderedPage> _renderPage(Widget page, String lang) async {
     final devanagari = lang == 'mr' || lang == 'hi';
     final boundary = RenderRepaintBoundary();
     final view = WidgetsBinding.instance.platformDispatcher.views.first;
@@ -203,10 +250,30 @@ class BillPdf {
         ..flushCompositingBits()
         ..flushPaint();
       final ui.Image image = await boundary.toImage(pixelRatio: _pixelRatio);
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      if (data == null) throw StateError('Could not encode page');
-      return data.buffer.asUint8List();
+      try {
+        final data = await image.toByteData();
+        if (data == null) throw StateError('Could not read page');
+        final rgba = data.buffer.asUint8List();
+        final jpeg = await encodeJpeg(rgba, image.width, image.height);
+        if (jpeg != null) {
+          return (
+            preview: jpeg,
+            rgba: null,
+            width: image.width,
+            height: image.height,
+          );
+        }
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (png == null) throw StateError('Could not encode page');
+        return (
+          preview: png.buffer.asUint8List(),
+          rgba: rgba,
+          width: image.width,
+          height: image.height,
+        );
+      } finally {
+        image.dispose();
+      }
     } finally {
       focusManager.dispose();
     }
@@ -221,7 +288,8 @@ class BillPdf {
 
   /// Saves the PDF. Shows "PDF downloaded successfully." only when a file was
   /// actually saved (or, on the web, the browser download was started).
-  static Future<void> download(BuildContext context, BillPdfResult pdf) async {
+  /// Returns true if the PDF was saved.
+  static Future<bool> download(BuildContext context, BillPdfResult pdf) async {
     final l = context.l10n;
     if (kIsWeb) {
       final ok = await Printing.sharePdf(
@@ -229,7 +297,7 @@ class BillPdf {
         filename: pdf.filename,
       );
       if (ok && context.mounted) showSuccess(context, l.t('pdf_downloaded'));
-      return;
+      return ok;
     }
     String? saved;
     if (_isMobile) {
@@ -256,6 +324,7 @@ class BillPdf {
     if (saved != null && context.mounted) {
       showSuccess(context, l.t('pdf_downloaded'));
     }
+    return saved != null;
   }
 
   static Future<void> share(BuildContext context, BillPdfResult pdf) async {
@@ -283,17 +352,14 @@ class BillPdf {
     }
   }
 
-  static Future<void> printPdf(BuildContext context, BillPdfResult pdf) async {
-    try {
-      await Printing.layoutPdf(
-        onLayout: (_) async => pdf.bytes,
-        name: pdf.filename,
-      );
-    } catch (e) {
-      throw AppException('pdf_print_failed', detail: '$e');
-    }
-  }
 }
+
+typedef _RenderedPage = ({
+  Uint8List preview,
+  Uint8List? rgba,
+  int width,
+  int height,
+});
 
 class _PageSpec {
   const _PageSpec(
@@ -314,11 +380,11 @@ class _PageSpec {
 }
 
 // Print-friendly colours.
-const _peach = Color(0xFFFCE3CF);
-const _peachStrong = Color(0xFFF4AD78);
-const _blue = Color(0xFFE5EDF7);
-const _line = Color(0xFFE8DDD4);
-const _muted = Color(0xFF716B66);
+const _accent = Color(0xFFDBEAFE);
+const _accentStrong = Color(0xFF2563EB);
+const _blue = Color(0xFFEEF2FF);
+const _line = Color(0xFFE2E8F0);
+const _muted = Color(0xFF5B687C);
 
 class _BillPage extends StatelessWidget {
   const _BillPage({
@@ -413,10 +479,10 @@ class _BillPage extends StatelessWidget {
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
-            color: _peach,
+            color: _accent,
             borderRadius: BorderRadius.circular(10),
             border: const Border(
-              left: BorderSide(color: _peachStrong, width: 6),
+              left: BorderSide(color: _accentStrong, width: 6),
             ),
           ),
           child: Row(
@@ -557,7 +623,7 @@ class _BillPage extends StatelessWidget {
   Widget _row(int index) {
     final shaded = index.isOdd;
     final decoration = BoxDecoration(
-      color: shaded ? const Color(0xFFFFFBF7) : Colors.white,
+      color: shaded ? const Color(0xFFF8FAFC) : Colors.white,
       border: const Border(
         left: BorderSide(color: _line),
         right: BorderSide(color: _line),
@@ -663,7 +729,7 @@ class _BillPage extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
-                  color: _peach,
+                  color: _accent,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: row(
@@ -680,98 +746,6 @@ class _BillPage extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Shows the generated pages with Share / Download / Print buttons.
-class BillPdfPreviewScreen extends StatelessWidget {
-  const BillPdfPreviewScreen({super.key, required this.pdf});
-
-  final BillPdfResult pdf;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.l10n;
-    return Scaffold(
-      appBar: AppBar(title: Text(l.t('pdf_preview'))),
-      body: ListView.separated(
-        padding: pagePadding(context),
-        itemCount: pdf.pages.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 16),
-        itemBuilder: (_, i) => PageBody(
-          maxWidth: 720,
-          child: AspectRatio(
-            aspectRatio: BillPdf.pageSize.width / BillPdf.pageSize.height,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.border),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x14000000),
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: InteractiveViewer(
-                maxScale: 4,
-                child: Image.memory(
-                  pdf.pages[i],
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  filterQuality: FilterQuality.medium,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          decoration: const BoxDecoration(
-            color: AppColors.card,
-            border: Border(top: BorderSide(color: AppColors.border)),
-          ),
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Builder(
-                  builder: (ctx) => AsyncButton(
-                    label: l.t('pdf_share'),
-                    icon: Icons.share_rounded,
-                    expand: true,
-                    onPressed: () => BillPdf.share(ctx, pdf),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: AsyncButton(
-                  label: l.t('pdf_download'),
-                  icon: Icons.download_rounded,
-                  style: AsyncButtonStyle.outlined,
-                  expand: true,
-                  onPressed: () => BillPdf.download(context, pdf),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.outlined(
-                tooltip: l.t('pdf_print'),
-                onPressed: () async {
-                  try {
-                    await BillPdf.printPdf(context, pdf);
-                  } catch (e) {
-                    if (context.mounted) showError(context, e);
-                  }
-                },
-                icon: const Icon(Icons.print_rounded),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

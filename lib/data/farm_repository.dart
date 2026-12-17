@@ -290,13 +290,19 @@ class FarmRepository {
   Future<Expense> saveExpense(Expense e, {Expense? previous}) async {
     DomainRules.expense(e);
     await source.saveExpense(e);
-    if (previous != null) _expensesByMonth.remove(previous.month);
-    _expensesByMonth.remove(e.month);
+    // Update loaded months in place, so saving doesn't wait for a download.
+    if (previous != null) {
+      _expensesByMonth[previous.month]?.removeWhere((x) => x.id == previous.id);
+    }
+    _expensesByMonth[e.month]
+      ?..removeWhere((x) => x.id == e.id)
+      ..add(e)
+      ..sort((a, b) => b.dateKey.compareTo(a.dateKey));
     return e;
   }
 
   Future<void> deleteExpense(Expense e) async {
     await source.deleteExpense(e);
-    _expensesByMonth.remove(e.month);
+    _expensesByMonth[e.month]?.removeWhere((x) => x.id == e.id);
   }
 }

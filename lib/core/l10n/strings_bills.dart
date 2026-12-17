@@ -149,6 +149,11 @@ const Map<String, List<String>> billStrings = {
   'wa_open': ['Open WhatsApp', 'WhatsApp उघडा', 'WhatsApp खोलें'],
   'wa_copy': ['Copy bill text', 'बिल कॉपी करा', 'बिल कॉपी करें'],
   'wa_opened': ['WhatsApp opened.', 'WhatsApp उघडले.', 'WhatsApp खुल गया.'],
+  'wa_attach_pdf': [
+    'PDF downloaded. Attach it in the WhatsApp chat.',
+    'PDF डाउनलोड झाली. ती WhatsApp चॅटमध्ये जोडा.',
+    'PDF डाउनलोड हो गई. इसे WhatsApp चैट में जोड़ें.',
+  ],
   'wa_copied': [
     'Bill copied successfully.',
     'बिल कॉपी झाले.',

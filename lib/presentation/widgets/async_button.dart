@@ -57,7 +57,7 @@ class _AsyncButtonState extends State<AsyncButton> {
     final fg =
         widget.foregroundColor ??
         (widget.style == AsyncButtonStyle.filled
-            ? AppColors.textPrimary
+            ? Colors.white
             : AppColors.primaryDark);
     final Widget leading = _busy
         ? SizedBox(
@@ -85,7 +85,9 @@ class _AsyncButtonState extends State<AsyncButton> {
         label,
       ],
     );
-    final onTap = enabled ? _run : null;
+    // While busy the button keeps its normal colours (a disabled button turns
+    // grey and hides the spinner). Extra taps are ignored by [_run].
+    final onTap = enabled || _busy ? _run : null;
     final Widget button;
     switch (widget.style) {
       case AsyncButtonStyle.filled:

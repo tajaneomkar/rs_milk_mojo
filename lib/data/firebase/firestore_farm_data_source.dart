@@ -25,9 +25,10 @@ import '../../domain/repositories/farm_data_source.dart';
 ///   farms/{uid}/cows/{id}
 ///   farms/{uid}/expenses/{id}
 ///
-/// Offline: Firestore keeps writes on the phone and uploads them later. A
-/// write that is not confirmed within a few seconds is treated as "saved on
-/// this phone" and [pendingSync] turns true until the upload finishes.
+/// Offline: Firestore keeps writes on the phone and uploads them later. The UI
+/// only waits a moment for the server, so buttons don't hang on a slow
+/// network. If a write is still not confirmed after a few seconds,
+/// [pendingSync] turns true until the upload finishes.
 class FirestoreFarmDataSource implements FarmDataSource {
   FirestoreFarmDataSource({
     required this.db,
@@ -79,12 +80,28 @@ class FirestoreFarmDataSource implements FarmDataSource {
 
   Future<void> _commit(Future<void> write) async {
     try {
-      await write.timeout(const Duration(seconds: 6));
+      await write.timeout(const Duration(milliseconds: 500));
     } on TimeoutException {
-      _pending.value = true;
-      unawaited(db.waitForPendingWrites().then((_) => _pending.value = false));
+      // Already in the local cache; finish waiting in the background.
+      unawaited(_watch(write));
     } catch (e) {
       throw _map(e);
+    }
+  }
+
+  Future<void> _watch(Future<void> write) async {
+    try {
+      await write.timeout(const Duration(milliseconds: 5500));
+    } on TimeoutException {
+      _pending.value = true;
+      try {
+        await db.waitForPendingWrites();
+      } catch (e) {
+        debugPrint('Waiting for pending writes failed: $e');
+      }
+      _pending.value = false;
+    } catch (e) {
+      debugPrint('Background write failed: $e');
     }
   }
 

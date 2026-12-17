@@ -80,7 +80,19 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
     if (mounted) showSuccess(context, context.tr('wa_copied'));
   }
 
+  /// Sends the bill PDF on WhatsApp. Phones attach it through the share sheet.
+  /// A WhatsApp link cannot carry a file, so on web and desktop the PDF is
+  /// downloaded and the customer's chat is opened for attaching it.
   Future<void> _openWhatsApp(CustomerBill bill) async {
+    final mobile =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (mobile) {
+      final pdf = await _makePdf(bill);
+      if (mounted) await BillPdf.share(context, pdf);
+      return;
+    }
     final cubit = context.read<FarmCubit>();
     var customer = cubit.customer(widget.customerId)!;
     var number = Phone.normalizeIndian(customer.phone);
@@ -96,36 +108,57 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
       if (!mounted) return;
       number = Phone.normalizeIndian(customer.phone);
     }
-    final text = Uri.encodeComponent(
-      _text(cubit.bill(customer, widget.month) ?? bill),
-    );
-    final mobile =
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
-    final uris = [
-      if (mobile) Uri.parse('whatsapp://send?phone=$number&text=$text'),
-      Uri.parse('https://wa.me/$number?text=$text'),
-    ];
-    for (final uri in uris) {
-      try {
-        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-          if (mounted) showSuccess(context, context.tr('wa_opened'));
-          return;
-        }
-      } catch (_) {
-        // Try the next way of opening WhatsApp.
-      }
+    final current = cubit.bill(customer, widget.month) ?? bill;
+    final pdf = await _makePdf(current);
+    if (!mounted || !await BillPdf.download(context, pdf)) return;
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse('https://wa.me/$number'),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      // Reported below.
     }
-    throw const AppException('wa_failed');
+    if (!opened) throw const AppException('wa_failed');
+    if (mounted) showInfo(context, context.tr('wa_attach_pdf'));
   }
 
-  Future<BillPdfResult> _makePdf(CustomerBill bill) => BillPdf.generate(
-    l: context.l10n,
-    farm: context.read<FarmCubit>().farm,
-    bill: bill,
-    lines: _lines(),
-  );
+  Future<BillPdfResult>? _pdf;
+  String? _pdfKey;
+
+  /// Preview, download, share and print all use the same PDF. It is only
+  /// built again when something printed on it has changed.
+  Future<BillPdfResult> _makePdf(CustomerBill bill) {
+    final l = context.l10n;
+    final farm = context.read<FarmCubit>().farm;
+    final lines = _lines();
+    final c = bill.customer;
+    final key = [
+      l.languageCode,
+      farm.dairyName,
+      farm.farmerName,
+      farm.phone,
+      c.name,
+      c.phone,
+      c.address,
+      buildBillText(l: l, farm: farm, bill: bill, lines: lines),
+      for (final line in lines) line.ratePaise,
+    ].join('\u0000');
+    final cached = _pdf;
+    if (cached != null && key == _pdfKey) return cached;
+    final future = BillPdf.generate(l: l, farm: farm, bill: bill, lines: lines);
+    _pdf = future;
+    _pdfKey = key;
+    future.then<void>(
+      (_) {},
+      onError: (Object _) {
+        // Let the next tap try again.
+        if (identical(_pdf, future)) _pdf = null;
+      },
+    );
+    return future;
+  }
 
   Future<void> _markPaid(Customer customer, int amount) async {
     final l = context.l10n;
@@ -310,23 +343,6 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                           ),
                           const SizedBox(height: 8),
                           AsyncButton(
-                            label: l.t('pdf_preview'),
-                            icon: Icons.visibility_outlined,
-                            style: AsyncButtonStyle.outlined,
-                            expand: true,
-                            onPressed: () async {
-                              final pdf = await _makePdf(bill);
-                              if (!context.mounted) return;
-                              await Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      BillPdfPreviewScreen(pdf: pdf),
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          AsyncButton(
                             label: l.t('pdf_download'),
                             icon: Icons.download_rounded,
                             style: AsyncButtonStyle.outlined,
@@ -335,32 +351,6 @@ class _BillDetailScreenState extends State<BillDetailScreen> {
                               final pdf = await _makePdf(bill);
                               if (context.mounted) {
                                 await BillPdf.download(context, pdf);
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          AsyncButton(
-                            label: l.t('pdf_share'),
-                            icon: Icons.share_rounded,
-                            style: AsyncButtonStyle.outlined,
-                            expand: true,
-                            onPressed: () async {
-                              final pdf = await _makePdf(bill);
-                              if (context.mounted) {
-                                await BillPdf.share(context, pdf);
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          AsyncButton(
-                            label: l.t('pdf_print'),
-                            icon: Icons.print_rounded,
-                            style: AsyncButtonStyle.outlined,
-                            expand: true,
-                            onPressed: () async {
-                              final pdf = await _makePdf(bill);
-                              if (context.mounted) {
-                                await BillPdf.printPdf(context, pdf);
                               }
                             },
                           ),

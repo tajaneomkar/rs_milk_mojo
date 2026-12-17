@@ -19,7 +19,7 @@ class AppTheme {
     const scheme = ColorScheme(
       brightness: Brightness.light,
       primary: AppColors.primary,
-      onPrimary: AppColors.textPrimary,
+      onPrimary: Colors.white,
       primaryContainer: AppColors.primaryLight,
       onPrimaryContainer: AppColors.textPrimary,
       secondary: AppColors.secondaryText,
@@ -44,7 +44,7 @@ class AppTheme {
       surfaceContainerHighest: AppColors.primaryLight,
       outline: AppColors.border,
       outlineVariant: AppColors.border,
-      shadow: Color(0x1A2D2926),
+      shadow: Color(0x1A1E293B),
       inverseSurface: AppColors.textPrimary,
       onInverseSurface: Colors.white,
       inversePrimary: AppColors.primaryLight,
@@ -98,7 +98,7 @@ class AppTheme {
         color: AppColors.card,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shadowColor: const Color(0x142D2926),
+        shadowColor: const Color(0x141E293B),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: const BorderSide(color: AppColors.border),
@@ -143,7 +143,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.primary,
-          foregroundColor: AppColors.textPrimary,
+          foregroundColor: Colors.white,
           disabledBackgroundColor: AppColors.border,
           disabledForegroundColor: AppColors.textSecondary,
           minimumSize: const Size(64, 52),
@@ -187,7 +187,7 @@ class AppTheme {
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: Colors.white,
         elevation: 2,
         extendedTextStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
       ),

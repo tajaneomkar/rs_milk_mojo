@@ -191,7 +191,7 @@ class BrandMark extends StatelessWidget {
         borderRadius: BorderRadius.circular(size * 0.3),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x33F4AD78),
+            color: Color(0x332563EB),
             blurRadius: 12,
             offset: Offset(0, 4),
           ),
@@ -210,7 +210,7 @@ class BrandMark extends StatelessWidget {
             'RS',
             style: TextStyle(
               fontFamily: 'Poppins',
-              color: AppColors.textPrimary,
+              color: Colors.white,
               fontWeight: FontWeight.w700,
               fontSize: size * 0.32,
               letterSpacing: 0.5,

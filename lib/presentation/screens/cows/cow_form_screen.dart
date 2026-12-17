@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../config/firebase_options.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/theme/app_colors.dart';
@@ -166,14 +167,15 @@ class _CowFormScreenState extends State<CowFormScreen> {
                         size: 104,
                       ),
                       const SizedBox(height: 6),
-                      TextButton.icon(
-                        onPressed: _pickPhoto,
-                        icon: const Icon(Icons.photo_camera_outlined),
-                        label: Text(
-                          '${l.t(hasPhoto ? 'cow_change_photo' : 'cow_add_photo')}$opt',
-                          textAlign: TextAlign.center,
+                      if (DefaultFirebaseOptions.photosEnabled)
+                        TextButton.icon(
+                          onPressed: _pickPhoto,
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          label: Text(
+                            '${l.t(hasPhoto ? 'cow_change_photo' : 'cow_add_photo')}$opt',
+                            textAlign: TextAlign.center,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),

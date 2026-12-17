@@ -32,6 +32,10 @@ class DefaultFirebaseOptions {
       (apiKey.isNotEmpty && appId.isNotEmpty && projectId.isNotEmpty) ||
       useEmulator;
 
+  /// Cow photos need Firebase Storage. An empty bucket means it is not set up.
+  static bool get photosEnabled =>
+      !isConfigured || useEmulator || storageBucket.isNotEmpty;
+
   static FirebaseOptions get currentPlatform {
     final pid = projectId.isNotEmpty ? projectId : 'demo-rs-milk-mojo';
     return FirebaseOptions(
