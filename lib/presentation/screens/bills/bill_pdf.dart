@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -17,6 +18,7 @@ import '../../../core/utils/dates.dart';
 import '../../../core/utils/money.dart';
 import '../../../domain/billing/billing.dart';
 import '../../../domain/models/farm.dart';
+import '../../shell/app_shell.dart';
 import '../../widgets/feedback.dart';
 import 'bill_text.dart';
 import 'file_save_stub.dart' if (dart.library.io) 'file_save_io.dart';
@@ -111,7 +113,9 @@ class BillPdf {
     required CustomerBill bill,
     required List<BillLine> lines,
   }) async {
+    ui.Image? logo;
     try {
+      logo = await _loadLogo();
       // Let the button's spinner appear before the heavy work starts.
       await _letSpinnerPaint();
       final rows = lines.isEmpty ? 1 : lines.length;
@@ -121,6 +125,7 @@ class BillPdf {
       for (var i = 0; i < specs.length; i++) {
         final page = _BillPage(
           l: l,
+          logo: logo,
           farm: farm,
           bill: bill,
           lines: lines,
@@ -147,6 +152,26 @@ class BillPdf {
     } catch (e, s) {
       debugPrint('PDF generation failed: $e\n$s');
       throw AppException('pdf_failed', detail: '$e');
+    } finally {
+      logo?.dispose();
+    }
+  }
+
+  /// Decoded up front, because the offscreen page is drawn in a single pass
+  /// and cannot wait for an image to load. A bill without a logo is still fine.
+  static Future<ui.Image?> _loadLogo() async {
+    try {
+      final data = await rootBundle.load(BrandMark.asset);
+      final codec = await ui.instantiateImageCodec(
+        data.buffer.asUint8List(),
+        targetWidth: 160,
+      );
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      return frame.image;
+    } catch (e) {
+      debugPrint('Logo not available for PDF: $e');
+      return null;
     }
   }
 
@@ -234,7 +259,7 @@ class BillPdf {
               fontFamilyFallback: devanagari
                   ? const ['Poppins']
                   : const ['NotoSansDevanagari'],
-              color: AppColors.textPrimary,
+              color: AppColors.pdfText,
               fontSize: 10.5,
             ),
             child: page,
@@ -351,7 +376,6 @@ class BillPdf {
       showInfo(context, l.t('pdf_ready_share'));
     }
   }
-
 }
 
 typedef _RenderedPage = ({
@@ -379,16 +403,10 @@ class _PageSpec {
   final bool emptyTable;
 }
 
-// Print-friendly colours.
-const _accent = Color(0xFFDBEAFE);
-const _accentStrong = Color(0xFF2563EB);
-const _blue = Color(0xFFEEF2FF);
-const _line = Color(0xFFE2E8F0);
-const _muted = Color(0xFF5B687C);
-
 class _BillPage extends StatelessWidget {
   const _BillPage({
     required this.l,
+    required this.logo,
     required this.farm,
     required this.bill,
     required this.lines,
@@ -399,6 +417,7 @@ class _BillPage extends StatelessWidget {
   });
 
   final L10n l;
+  final ui.Image? logo;
   final Farm farm;
   final CustomerBill bill;
   final List<BillLine> lines;
@@ -411,7 +430,7 @@ class _BillPage extends StatelessWidget {
     String s, {
     double size = 10.5,
     FontWeight weight = FontWeight.w400,
-    Color color = AppColors.textPrimary,
+    Color color = AppColors.pdfText,
     TextAlign align = TextAlign.start,
   }) => Text(
     s,
@@ -431,7 +450,7 @@ class _BillPage extends StatelessWidget {
     return Container(
       width: BillPdf.pageSize.width,
       height: BillPdf.pageSize.height,
-      color: Colors.white,
+      color: AppColors.pdfPaper,
       padding: const EdgeInsets.all(BillPdf._margin),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -455,12 +474,16 @@ class _BillPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: _text(l.t('pdf_footer'), size: 8.5, color: _muted),
+                  child: _text(
+                    l.t('pdf_footer'),
+                    size: 8.5,
+                    color: AppColors.pdfMuted,
+                  ),
                 ),
                 _text(
                   l.t('pdf_page', {'n': pageNumber, 'total': pageCount}),
                   size: 8.5,
-                  color: _muted,
+                  color: AppColors.pdfMuted,
                 ),
               ],
             ),
@@ -479,21 +502,37 @@ class _BillPage extends StatelessWidget {
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
-            color: _accent,
+            color: AppColors.pdfAccent,
             borderRadius: BorderRadius.circular(10),
             border: const Border(
-              left: BorderSide(color: _accentStrong, width: 6),
+              left: BorderSide(color: AppColors.pdfAccentStrong, width: 6),
             ),
           ),
           child: Row(
             children: [
+              if (logo != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: RawImage(
+                    image: logo,
+                    width: 46,
+                    height: 46,
+                    filterQuality: FilterQuality.high,
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _text('RS Milk Mojo', size: 17, weight: FontWeight.w700),
-                    _text(l.t('pdf_title'), size: 11, color: _muted),
+                    _text(
+                      l.t('pdf_title'),
+                      size: 11,
+                      color: AppColors.pdfMuted,
+                    ),
                   ],
                 ),
               ),
@@ -506,7 +545,7 @@ class _BillPage extends StatelessWidget {
                     size: 14,
                     weight: FontWeight.w700,
                   ),
-                  _text(l.t('bill_month'), size: 9, color: _muted),
+                  _text(l.t('bill_month'), size: 9, color: AppColors.pdfMuted),
                 ],
               ),
             ],
@@ -550,13 +589,13 @@ class _BillPage extends StatelessWidget {
     height: 96,
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(
-      border: Border.all(color: _line),
+      border: Border.all(color: AppColors.pdfLine),
       borderRadius: BorderRadius.circular(8),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _text(title, size: 9, color: _muted),
+        _text(title, size: 9, color: AppColors.pdfMuted),
         const SizedBox(height: 2),
         if (lines.isNotEmpty)
           _text(lines.first, size: 12.5, weight: FontWeight.w600),
@@ -575,7 +614,11 @@ class _BillPage extends StatelessWidget {
           weight: FontWeight.w600,
         ),
       ),
-      _text('RS Milk Mojo (${l.t('pdf_continued')})', size: 9, color: _muted),
+      _text(
+        'RS Milk Mojo (${l.t('pdf_continued')})',
+        size: 9,
+        color: AppColors.pdfMuted,
+      ),
     ],
   );
 
@@ -583,7 +626,7 @@ class _BillPage extends StatelessWidget {
     height: BillPdf._tableHeader,
     padding: const EdgeInsets.symmetric(horizontal: 10),
     decoration: const BoxDecoration(
-      color: _blue,
+      color: AppColors.pdfTableHeader,
       borderRadius: BorderRadius.vertical(top: Radius.circular(6)),
     ),
     child: Row(
@@ -623,11 +666,11 @@ class _BillPage extends StatelessWidget {
   Widget _row(int index) {
     final shaded = index.isOdd;
     final decoration = BoxDecoration(
-      color: shaded ? const Color(0xFFF8FAFC) : Colors.white,
+      color: shaded ? AppColors.pdfRowShade : AppColors.pdfPaper,
       border: const Border(
-        left: BorderSide(color: _line),
-        right: BorderSide(color: _line),
-        bottom: BorderSide(color: _line, width: 0.6),
+        left: BorderSide(color: AppColors.pdfLine),
+        right: BorderSide(color: AppColors.pdfLine),
+        bottom: BorderSide(color: AppColors.pdfLine, width: 0.6),
       ),
     );
     if (lines.isEmpty) {
@@ -636,7 +679,7 @@ class _BillPage extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: decoration,
         alignment: Alignment.centerLeft,
-        child: _text(l.t('bill_no_milk'), color: _muted),
+        child: _text(l.t('bill_no_milk'), color: AppColors.pdfMuted),
       );
     }
     final line = lines[index];
@@ -685,7 +728,7 @@ class _BillPage extends StatelessWidget {
               label,
               size: strong ? 12 : 10.5,
               weight: strong ? FontWeight.w700 : FontWeight.w400,
-              color: strong ? AppColors.textPrimary : _muted,
+              color: strong ? AppColors.pdfText : AppColors.pdfMuted,
             ),
           ),
           _text(
@@ -704,7 +747,7 @@ class _BillPage extends StatelessWidget {
           width: 300,
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
           decoration: BoxDecoration(
-            border: Border.all(color: _line),
+            border: Border.all(color: AppColors.pdfLine),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Column(
@@ -718,7 +761,7 @@ class _BillPage extends StatelessWidget {
                 ),
                 Money.format(bill.previousPaise.abs()),
               ),
-              const Divider(height: 8, color: _line),
+              const Divider(height: 8, color: AppColors.pdfLine),
               row(
                 l.t('bill_payable'),
                 Money.format(bill.payablePaise),
@@ -729,7 +772,7 @@ class _BillPage extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
-                  color: _accent,
+                  color: AppColors.pdfAccent,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: row(

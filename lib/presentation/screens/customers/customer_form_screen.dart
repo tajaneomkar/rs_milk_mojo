@@ -281,7 +281,7 @@ class _CustomerFormScreenState extends State<CustomerFormScreen> {
                   Theme(
                     data: Theme.of(
                       context,
-                    ).copyWith(dividerColor: Colors.transparent),
+                    ).copyWith(dividerColor: AppColors.transparent),
                     child: ExpansionTile(
                       tilePadding: EdgeInsets.zero,
                       initiallyExpanded:

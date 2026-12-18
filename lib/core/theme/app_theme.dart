@@ -19,19 +19,19 @@ class AppTheme {
     const scheme = ColorScheme(
       brightness: Brightness.light,
       primary: AppColors.primary,
-      onPrimary: Colors.white,
+      onPrimary: AppColors.onPrimary,
       primaryContainer: AppColors.primaryLight,
       onPrimaryContainer: AppColors.textPrimary,
       secondary: AppColors.secondaryText,
-      onSecondary: Colors.white,
+      onSecondary: AppColors.onPrimary,
       secondaryContainer: AppColors.secondary,
       onSecondaryContainer: AppColors.textPrimary,
       tertiary: AppColors.lavenderText,
-      onTertiary: Colors.white,
+      onTertiary: AppColors.onPrimary,
       tertiaryContainer: AppColors.lavender,
       onTertiaryContainer: AppColors.textPrimary,
       error: AppColors.error,
-      onError: Colors.white,
+      onError: AppColors.onPrimary,
       errorContainer: AppColors.errorBg,
       onErrorContainer: AppColors.error,
       surface: AppColors.card,
@@ -44,11 +44,11 @@ class AppTheme {
       surfaceContainerHighest: AppColors.primaryLight,
       outline: AppColors.border,
       outlineVariant: AppColors.border,
-      shadow: Color(0x1A1E293B),
+      shadow: AppColors.shadow,
       inverseSurface: AppColors.textPrimary,
-      onInverseSurface: Colors.white,
+      onInverseSurface: AppColors.onPrimary,
       inversePrimary: AppColors.primaryLight,
-      surfaceTint: Colors.transparent,
+      surfaceTint: AppColors.transparent,
     );
 
     final base = ThemeData(
@@ -96,9 +96,10 @@ class AppTheme {
       ),
       cardTheme: CardThemeData(
         color: AppColors.card,
-        elevation: 0,
+        elevation: 2,
+        surfaceTintColor: AppColors.transparent,
         margin: EdgeInsets.zero,
-        shadowColor: const Color(0x141E293B),
+        shadowColor: AppColors.shadow,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: const BorderSide(color: AppColors.border),
@@ -143,7 +144,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.primary,
-          foregroundColor: Colors.white,
+          foregroundColor: AppColors.onPrimary,
           disabledBackgroundColor: AppColors.border,
           disabledForegroundColor: AppColors.textSecondary,
           minimumSize: const Size(64, 52),
@@ -187,7 +188,7 @@ class AppTheme {
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
+        foregroundColor: AppColors.onPrimary,
         elevation: 2,
         extendedTextStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
       ),
@@ -207,7 +208,7 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.card,
         indicatorColor: AppColors.primaryLight,
-        surfaceTintColor: Colors.transparent,
+        surfaceTintColor: AppColors.transparent,
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
@@ -221,16 +222,20 @@ class AppTheme {
         ),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: AppColors.card,
-        indicatorColor: AppColors.primaryLight,
+        backgroundColor: AppColors.sidebar,
+        indicatorColor: AppColors.primary,
+        selectedIconTheme: const IconThemeData(
+          color: AppColors.sidebarTextActive,
+        ),
+        unselectedIconTheme: const IconThemeData(color: AppColors.sidebarText),
         selectedLabelTextStyle: TextStyle(
           fontFamily: family,
           fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
+          color: AppColors.sidebarTextActive,
         ),
         unselectedLabelTextStyle: TextStyle(
           fontFamily: family,
-          color: AppColors.textSecondary,
+          color: AppColors.sidebarText,
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -238,19 +243,28 @@ class AppTheme {
         backgroundColor: AppColors.textPrimary,
         contentTextStyle: TextStyle(
           fontFamily: family,
-          color: Colors.white,
+          color: AppColors.onPrimary,
           fontSize: 15,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.windows: _QuickFadeTransitions(),
+          TargetPlatform.macOS: _QuickFadeTransitions(),
+          TargetPlatform.linux: _QuickFadeTransitions(),
+        },
+      ),
       dialogTheme: DialogThemeData(
+        barrierColor: AppColors.scrim,
         backgroundColor: AppColors.card,
-        surfaceTintColor: Colors.transparent,
+        surfaceTintColor: AppColors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
+        modalBarrierColor: AppColors.scrim,
         backgroundColor: AppColors.card,
-        surfaceTintColor: Colors.transparent,
+        surfaceTintColor: AppColors.transparent,
         showDragHandle: true,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -278,4 +292,27 @@ class AppTheme {
       ),
     );
   }
+}
+
+/// Short fade between pages; the default zoom feels slow with a mouse.
+class _QuickFadeTransitions extends PageTransitionsBuilder {
+  const _QuickFadeTransitions();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 150);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 120);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(
+    opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+    child: child,
+  );
 }

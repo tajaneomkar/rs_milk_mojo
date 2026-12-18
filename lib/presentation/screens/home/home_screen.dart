@@ -285,7 +285,11 @@ class _QuickActions extends StatelessWidget {
       builder: (context, c) {
         final cols = c.maxWidth >= 700 ? 3 : 2;
         const spacing = 12.0;
-        final w = (c.maxWidth - spacing * (cols - 1)) / cols;
+        // The first frame on web can be 0 wide; never go below zero.
+        final w = ((c.maxWidth - spacing * (cols - 1)) / cols).clamp(
+          0.0,
+          double.infinity,
+        );
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,

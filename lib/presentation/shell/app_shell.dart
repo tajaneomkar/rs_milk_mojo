@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -36,6 +38,51 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _index = AppTab.home;
   final _visited = <int>{AppTab.home};
+
+  late final FarmCubit _farm = context.read<FarmCubit>();
+  bool _showingWriteError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _farm.writeError.addListener(_onWriteError);
+    // A rejection may have arrived before this screen existed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onWriteError());
+  }
+
+  @override
+  void dispose() {
+    _farm.writeError.removeListener(_onWriteError);
+    super.dispose();
+  }
+
+  Future<void> _onWriteError() async {
+    if (!mounted || _farm.writeError.value == null) return;
+    unawaited(_farm.handleRejectedWrite());
+    if (_showingWriteError) return;
+    _showingWriteError = true;
+    // Shown on the root navigator, so it appears above any open screen.
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(
+          Icons.error_outline_rounded,
+          color: AppColors.error,
+          size: 40,
+        ),
+        title: Text(ctx.tr('save_rejected_title'), textAlign: TextAlign.center),
+        content: Text(ctx.tr('save_rejected_msg')),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(ctx.tr('save_rejected_ok')),
+          ),
+        ],
+      ),
+    );
+    _showingWriteError = false;
+  }
 
   void _select(int i) {
     if (!mounted) return;
@@ -124,7 +171,6 @@ class _AppShellState extends State<AppShell> {
                     ),
                 ],
               ),
-              const VerticalDivider(width: 1),
               Expanded(child: content),
             ],
           ),
@@ -168,55 +214,44 @@ class _Brand extends StatelessWidget {
         SizedBox(width: 10),
         Text(
           'RS Milk Mojo',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+          style: TextStyle(
+            color: AppColors.sidebarTextActive,
+            fontWeight: FontWeight.w700,
+            fontSize: 17,
+          ),
         ),
       ],
     );
   }
 }
 
-/// The RS Milk Mojo logo mark.
+/// The RS Milk Mojo logo.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 56});
+
+  static const asset = 'assets/images/logo.png';
 
   final double size;
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.24);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(size * 0.3),
+        borderRadius: radius,
         boxShadow: const [
           BoxShadow(
-            color: Color(0x332563EB),
+            color: AppColors.brandShadow,
             blurRadius: 12,
             offset: Offset(0, 4),
           ),
         ],
       ),
-      alignment: Alignment.center,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Icon(
-            Icons.water_drop_rounded,
-            color: Colors.white.withValues(alpha: 0.55),
-            size: size * 0.78,
-          ),
-          Text(
-            'RS',
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: size * 0.32,
-              letterSpacing: 0.5,
-            ),
-          ),
-        ],
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.asset(asset, fit: BoxFit.cover),
       ),
     );
   }

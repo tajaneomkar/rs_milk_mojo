@@ -484,7 +484,7 @@ Future<bool> confirmAction(
           style: destructive
               ? FilledButton.styleFrom(
                   backgroundColor: AppColors.error,
-                  foregroundColor: Colors.white,
+                  foregroundColor: AppColors.onPrimary,
                 )
               : null,
           onPressed: () => Navigator.pop(ctx, true),

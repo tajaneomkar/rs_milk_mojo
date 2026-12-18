@@ -15,6 +15,7 @@ import '../../../state/farm_cubit.dart';
 import '../../widgets/async_button.dart';
 import '../../widgets/common.dart';
 import '../../widgets/date_field.dart';
+import '../../widgets/app_sheet.dart';
 import '../../widgets/feedback.dart';
 
 /// Amount that can sensibly be collected against [month]: what that bill
@@ -33,14 +34,8 @@ Future<bool> showPaymentSheet(
   required Month billMonth,
   Payment? existing,
 }) async {
-  final result = await showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * 0.92,
-      maxWidth: 640,
-    ),
+  final result = await showAppSheet<String>(
+    context,
     builder: (_) => _PaymentForm(
       customer: customer,
       billMonth: billMonth,

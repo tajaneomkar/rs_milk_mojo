@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/errors/app_exception.dart';
+
 import '../models/cow.dart';
 import '../models/customer.dart';
 import '../models/expense.dart';
@@ -16,6 +18,10 @@ import '../models/payment.dart';
 abstract class FarmDataSource {
   /// True while some saved changes are only on this device (offline).
   ValueListenable<bool> get pendingSync;
+
+  /// Set when a save that already returned to the UI is rejected later.
+  ValueListenable<AppException?> get writeError;
+  void clearWriteError();
 
   /// True when the data is stored only on this device.
   bool get isLocalOnly;

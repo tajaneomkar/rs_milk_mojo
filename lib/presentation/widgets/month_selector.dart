@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/dates.dart';
+import 'app_sheet.dart';
 
 /// "‹  December 2026  ›" selector. Never goes past [max] (default: this
 /// month) or before [min], so empty past months and future months are not
@@ -102,13 +103,9 @@ class MonthSelector extends StatelessWidget {
       months.add(m);
       if (months.length > 120) break;
     }
-    final picked = await showModalBottomSheet<Month>(
-      context: context,
-      isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.7,
-        maxWidth: 560,
-      ),
+    final picked = await showAppSheet<Month>(
+      context,
+      maxWidth: 400,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

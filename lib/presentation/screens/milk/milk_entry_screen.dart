@@ -326,7 +326,7 @@ class _MilkEntryScreenState extends State<MilkEntryScreen> {
     return Material(
       color: AppColors.card,
       elevation: 6,
-      shadowColor: const Color(0x331E293B),
+      shadowColor: AppColors.shadowStrong,
       child: SafeArea(
         top: false,
         child: Padding(

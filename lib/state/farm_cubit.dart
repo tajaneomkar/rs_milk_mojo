@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/errors/app_exception.dart';
 import '../core/utils/dates.dart';
 import '../data/farm_repository.dart';
 import '../domain/billing/billing.dart';
@@ -67,6 +68,19 @@ class FarmCubit extends Cubit<FarmState> {
 
   ValueListenable<bool> get pendingSync => repo.source.pendingSync;
   bool get isLocalOnly => repo.source.isLocalOnly;
+
+  ValueListenable<AppException?> get writeError => repo.source.writeError;
+
+  /// Call when [writeError] fires: drops the rejected data from the screens.
+  Future<void> handleRejectedWrite() async {
+    repo.source.clearWriteError();
+    try {
+      await repo.reloadAfterRejectedWrite();
+    } catch (e) {
+      debugPrint('Reload after rejected write failed: $e');
+    }
+    _changed();
+  }
 
   Farm get farm => repo.farm!;
 

@@ -22,7 +22,10 @@ void showSuccess(BuildContext context, String message) {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: Color(0xFFB9E3C6)),
+            const Icon(
+              Icons.check_circle_rounded,
+              color: AppColors.successOnDark,
+            ),
             const SizedBox(width: 12),
             Expanded(child: Text(message)),
           ],
@@ -42,7 +45,7 @@ void showError(BuildContext context, Object error) {
         backgroundColor: AppColors.error,
         content: Row(
           children: [
-            const Icon(Icons.error_outline_rounded, color: Colors.white),
+            const Icon(Icons.error_outline_rounded, color: AppColors.onPrimary),
             const SizedBox(width: 12),
             Expanded(child: Text(errorMessage(context, error))),
           ],
@@ -61,7 +64,7 @@ void showInfo(BuildContext context, String message) {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.info_outline_rounded, color: Colors.white),
+            const Icon(Icons.info_outline_rounded, color: AppColors.onPrimary),
             const SizedBox(width: 12),
             Expanded(child: Text(message)),
           ],

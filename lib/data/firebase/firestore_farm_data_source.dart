@@ -28,7 +28,8 @@ import '../../domain/repositories/farm_data_source.dart';
 /// Offline: Firestore keeps writes on the phone and uploads them later. The UI
 /// only waits a moment for the server, so buttons don't hang on a slow
 /// network. If a write is still not confirmed after a few seconds,
-/// [pendingSync] turns true until the upload finishes.
+/// [pendingSync] turns true until the upload finishes. If the server rejects
+/// the write, however late, [writeError] is set.
 class FirestoreFarmDataSource implements FarmDataSource {
   FirestoreFarmDataSource({
     required this.db,
@@ -41,6 +42,13 @@ class FirestoreFarmDataSource implements FarmDataSource {
   final String uid;
 
   final _pending = ValueNotifier<bool>(false);
+  final _writeError = ValueNotifier<AppException?>(null);
+
+  @override
+  ValueListenable<AppException?> get writeError => _writeError;
+
+  @override
+  void clearWriteError() => _writeError.value = null;
 
   @override
   ValueListenable<bool> get pendingSync => _pending;
@@ -90,19 +98,28 @@ class FirestoreFarmDataSource implements FarmDataSource {
   }
 
   Future<void> _watch(Future<void> write) async {
-    try {
-      await write.timeout(const Duration(milliseconds: 5500));
-    } on TimeoutException {
+    final slow = Timer(const Duration(milliseconds: 5500), () {
       _pending.value = true;
-      try {
-        await db.waitForPendingWrites();
-      } catch (e) {
-        debugPrint('Waiting for pending writes failed: $e');
-      }
-      _pending.value = false;
+      unawaited(_clearPendingWhenUploaded());
+    });
+    // No timeout on the write itself: a rejection can arrive at any time.
+    try {
+      await write;
     } catch (e) {
       debugPrint('Background write failed: $e');
+      _writeError.value = _map(e);
+    } finally {
+      slow.cancel();
     }
+  }
+
+  Future<void> _clearPendingWhenUploaded() async {
+    try {
+      await db.waitForPendingWrites();
+    } catch (e) {
+      debugPrint('Waiting for pending writes failed: $e');
+    }
+    _pending.value = false;
   }
 
   List<T> _docs<T>(

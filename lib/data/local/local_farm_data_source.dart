@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/errors/app_exception.dart';
 import '../../domain/models/cow.dart';
 import '../../domain/models/customer.dart';
 import '../../domain/models/expense.dart';
@@ -28,6 +29,15 @@ class LocalFarmDataSource implements FarmDataSource {
 
   @override
   ValueListenable<bool> get pendingSync => _noPending;
+
+  // Device storage never rejects a save after the fact.
+  static final _noWriteError = ValueNotifier<AppException?>(null);
+
+  @override
+  ValueListenable<AppException?> get writeError => _noWriteError;
+
+  @override
+  void clearWriteError() {}
 
   @override
   bool get isLocalOnly => true;

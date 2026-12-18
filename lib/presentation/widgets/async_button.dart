@@ -57,7 +57,7 @@ class _AsyncButtonState extends State<AsyncButton> {
     final fg =
         widget.foregroundColor ??
         (widget.style == AsyncButtonStyle.filled
-            ? Colors.white
+            ? AppColors.onPrimary
             : AppColors.primaryDark);
     final Widget leading = _busy
         ? SizedBox(
@@ -97,7 +97,8 @@ class _AsyncButtonState extends State<AsyncButton> {
               ? null
               : FilledButton.styleFrom(
                   backgroundColor: widget.color,
-                  foregroundColor: widget.foregroundColor ?? Colors.white,
+                  foregroundColor:
+                      widget.foregroundColor ?? AppColors.onPrimary,
                 ),
           child: child,
         );

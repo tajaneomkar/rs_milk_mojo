@@ -66,6 +66,22 @@ class FarmRepository {
     _expensesByMonth.clear();
   }
 
+  /// Replaces everything held in memory with what storage really contains,
+  /// after a save that looked successful was rejected.
+  Future<void> reloadAfterRejectedWrite() async {
+    final previousFarm = farm;
+    await loadBasics();
+    farm ??= previousFarm;
+    await Future.wait([
+      for (final k in _milk.keys.toList())
+        milkDays(Month.parse(k), refresh: true),
+      for (final k in _paymentsByBillMonth.keys.toList())
+        paymentsForBillMonth(Month.parse(k), refresh: true),
+      for (final k in _expensesByMonth.keys.toList())
+        expensesForMonth(Month.parse(k), refresh: true),
+    ]);
+  }
+
   // ---------------------------------------------------------------- Farm
 
   Future<Farm> saveFarm(Farm f) async {

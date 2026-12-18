@@ -11,6 +11,7 @@ import '../../../domain/models/cow.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/expense.dart';
 import '../../../state/farm_cubit.dart';
+import '../../widgets/app_sheet.dart';
 import '../../widgets/async_button.dart';
 import '../../widgets/common.dart';
 import '../../widgets/date_field.dart';
@@ -25,14 +26,8 @@ Future<bool> showExpenseForm(
   String? cowId,
 }) async {
   final cubit = context.read<FarmCubit>();
-  final result = await showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * 0.92,
-      maxWidth: 640,
-    ),
+  final result = await showAppSheet<String>(
+    context,
     builder: (_) => BlocProvider.value(
       value: cubit,
       child: _ExpenseForm(kind: kind, existing: existing, cowId: cowId),

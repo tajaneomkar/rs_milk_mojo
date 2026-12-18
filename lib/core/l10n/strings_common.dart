@@ -91,6 +91,13 @@ const Map<String, List<String>> commonStrings = {
     'काही बदल फक्त या फोनवर आहेत. इंटरनेट आल्यावर ते आपोआप अपलोड होतील.',
     'कुछ बदलाव केवल इस फोन पर हैं. इंटरनेट आने पर अपने आप अपलोड होंगे.',
   ],
+  'save_rejected_title': ['Not saved', 'सेव्ह झाले नाही', 'सेव नहीं हुआ'],
+  'save_rejected_msg': [
+    'Your last change could not be saved. Please check the entry and enter it again. If this keeps happening, log out and log in again.',
+    'तुमचा शेवटचा बदल सेव्ह झाला नाही. कृपया नोंद तपासा आणि पुन्हा भरा. असे वारंवार होत असल्यास लॉगआउट करून पुन्हा लॉगिन करा.',
+    'आपका पिछला बदलाव सेव नहीं हुआ. कृपया एंट्री जांचें और फिर से भरें. अगर ऐसा बार-बार हो तो लॉगआउट करके फिर से लॉगिन करें.',
+  ],
+  'save_rejected_ok': ['OK', 'ठीक आहे', 'ठीक है'],
   'confirm_delete_title': [
     'Delete this record?',
     'ही नोंद काढायची?',
